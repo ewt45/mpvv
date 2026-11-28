@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import '../controllers/player_controller.dart';
@@ -14,10 +15,12 @@ class ClipExportSheet extends StatefulWidget {
 }
 
 class _ClipExportSheetState extends State<ClipExportSheet> {
-  ClipExportFormat _format = ClipExportFormat.gif;
+  ClipExportFormat _format = ClipExportFormat.mp4Copy;
   int _fps = 15;
   int _width = 640;
   int _crf = 28;
+  bool _commandExpanded = false;
+  bool _copiedCommand = false;
 
   Future<void> _handleExport(AuraPlayerController c) async {
     await c.runClipExport(
@@ -63,12 +66,48 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     }
   }
 
+  Future<void> _handleOpenExportDirectory(AuraPlayerController c) async {
+    final fallbackPath = await c.openExportDirectory();
+    if (fallbackPath == null || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导出目录路径'),
+        content: SelectableText(fallbackPath),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: fallbackPath));
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('复制路径'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _copyCommand(String cmd) {
+    Clipboard.setData(ClipboardData(text: cmd));
+    setState(() => _copiedCommand = true);
+    Future.delayed(const Duration(milliseconds: 1400), () {
+      if (mounted) {
+        setState(() => _copiedCommand = false);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final c = widget.controller;
+        final cs = Theme.of(context).colorScheme;
         final start = c.clipStart ?? Duration.zero;
         final end = c.clipEnd ?? c.position;
         final validRange = c.currentItem != null && end > start;
@@ -96,6 +135,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
           targetWidth: _width,
           crf: _crf,
         );
+        final commandText = FfmpegService.previewCommand(previewReq);
 
         return Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -112,29 +152,110 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: OutlinedButton(
                         onPressed: c.setClipPointA,
-                        icon: const Icon(Icons.first_page),
-                        label: Text(
-                          '设起点 A (${FfmpegService.formatDuration(start)})',
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '设起点 A',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              c.clipStart != null
+                                  ? FfmpegService.formatDuration(c.clipStart!)
+                                  : '未设置',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: OutlinedButton(
                         onPressed: c.setClipPointB,
-                        icon: const Icon(Icons.last_page),
-                        label: c.clipEnd != null
-                            ? Text(
-                                '设终点 B (${FfmpegService.formatDuration(c.clipEnd!)})',
-                              )
-                            : ValueListenableBuilder<Duration>(
-                                valueListenable: c.positionNotifier,
-                                builder: (context, pos, _) => Text(
-                                  '设终点 B (${FfmpegService.formatDuration(pos)})',
-                                ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '设终点 B',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: cs.onSurfaceVariant,
                               ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              c.clipEnd != null
+                                  ? FfmpegService.formatDuration(c.clipEnd!)
+                                  : '未设置',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: (c.clipStart != null || c.clipEnd != null)
+                          ? c.clearClipPoints
+                          : null,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.clear_rounded, size: 16),
+                          SizedBox(height: 2),
+                          Text(
+                            '清除',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -142,32 +263,42 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                 const SizedBox(height: 8),
                 SwitchListTile(
                   dense: true,
-                  title: const Text('A-B 区间循环预览'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('循环播放片段区间'),
                   value: c.abLoopEnabled,
                   onChanged: (_) => c.toggleAbLoop(),
                 ),
                 const SizedBox(height: 8),
-                SegmentedButton<ClipExportFormat>(
-                  segments: const [
-                    ButtonSegment(
+                DropdownButtonFormField<ClipExportFormat>(
+                  initialValue: _format,
+                  decoration: const InputDecoration(
+                    labelText: '导出格式',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(
                       value: ClipExportFormat.mp4Copy,
-                      label: Text('无损快剪'),
+                      child: Text('无损快剪 (MP4)'),
                     ),
-                    ButtonSegment(
+                    DropdownMenuItem(
                       value: ClipExportFormat.mp4Encode,
-                      label: Text('转码 MP4'),
+                      child: Text('转码 MP4 (H.264)'),
                     ),
-                    ButtonSegment(
+                    DropdownMenuItem(
                       value: ClipExportFormat.gif,
-                      label: Text('GIF 动图'),
+                      child: Text('GIF 动图'),
                     ),
-                    ButtonSegment(
+                    DropdownMenuItem(
                       value: ClipExportFormat.avif,
-                      label: Text('AVIF 动图'),
+                      child: Text('AVIF 动图'),
                     ),
                   ],
-                  selected: {_format},
-                  onSelectionChanged: (s) => setState(() => _format = s.first),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => _format = v);
+                    }
+                  },
                 ),
                 if (_format != ClipExportFormat.mp4Copy) ...[
                   const SizedBox(height: 12),
@@ -228,44 +359,136 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                   ],
                 ],
                 const SizedBox(height: 12),
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('导出目录（默认与媒体同目录）'),
-                  subtitle: Text(
-                    targetDir,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (c.customExportDir != null)
-                        IconButton(
-                          tooltip: '恢复默认同目录',
-                          onPressed: () => c.setCustomExportDir(null),
-                          icon: const Icon(Icons.restore, size: 18),
-                        ),
-                      TextButton(
-                        onPressed: c.pickExportDirectory,
-                        child: const Text('更改'),
+                      Text(
+                        '导出目录（默认与媒体同目录）',
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        targetDir,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w500,
+                              height: 1.4,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _handleOpenExportDirectory(c),
+                            icon: const Icon(Icons.folder_open_outlined, size: 16),
+                            label: const Text('打开导出目录'),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                          OutlinedButton(
+                            onPressed: c.pickExportDirectory,
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: const Text('更改'),
+                          ),
+                          if (c.customExportDir != null)
+                            TextButton.icon(
+                              onPressed: () => c.setCustomExportDir(null),
+                              icon: const Icon(Icons.restore, size: 16),
+                              label: const Text('恢复同目录'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                    color: cs.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: SelectableText(
-                    FfmpegService.previewCommand(previewReq),
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                    ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      InkWell(
+                        onTap: () => setState(
+                          () => _commandExpanded = !_commandExpanded,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  commandText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: _copiedCommand ? '已复制' : '复制 FFmpeg 命令',
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 16,
+                                onPressed: () => _copyCommand(commandText),
+                                icon: Icon(
+                                  _copiedCommand
+                                      ? Icons.check_rounded
+                                      : Icons.copy_rounded,
+                                  color: _copiedCommand ? cs.primary : null,
+                                ),
+                              ),
+                              Icon(
+                                _commandExpanded
+                                    ? Icons.expand_less_rounded
+                                    : Icons.expand_more_rounded,
+                                size: 20,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_commandExpanded) ...[
+                        Divider(
+                          height: 1,
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                          child: SelectableText(
+                            commandText,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              height: 1.45,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -284,7 +507,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                   Text(
                     '导出成功: ${c.lastExportedFile}',
                     style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
+                      color: cs.primary,
                       fontSize: 12,
                     ),
                   ),
@@ -292,19 +515,37 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                   Text(
                     c.exportLog,
                     style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                      color: cs.error,
                       fontSize: 12,
                     ),
                   ),
+                ] else if (c.exportLog.isNotEmpty) ...[
+                  Text(
+                    c.exportLog,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                  ),
                 ],
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: (!validRange || c.isExporting)
-                      ? null
-                      : () => _handleExport(c),
-                  icon: const Icon(Icons.movie_creation_outlined),
-                  label: const Text('开始导出片段 / 动图'),
-                ),
+                if (c.isExporting)
+                  FilledButton.tonalIcon(
+                    onPressed: c.cancelClipExport,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: cs.errorContainer,
+                      foregroundColor: cs.onErrorContainer,
+                    ),
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('中止导出'),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: !validRange ? null : () => _handleExport(c),
+                    icon: const Icon(Icons.movie_creation_outlined),
+                    label: const Text('开始导出片段 / 动图'),
+                  ),
               ],
             ),
           ),

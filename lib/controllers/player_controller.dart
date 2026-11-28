@@ -374,15 +374,29 @@ class AuraPlayerController extends ChangeNotifier {
     return dir.path;
   }
 
-  Future<String?> openAppDataDirectory() async {
-    final dirPath = await getAppDataDirectoryPath();
+  Future<String?> openDirectoryOrFallback(String dirPath) async {
     if (Platform.isLinux) {
       try {
         final res = await Process.run('xdg-open', [dirPath]);
         if (res.exitCode == 0) return null;
       } catch (_) {}
+    } else if (Platform.isWindows) {
+      try {
+        final res = await Process.run('explorer', [dirPath]);
+        if (res.exitCode == 0) return null;
+      } catch (_) {}
+    } else if (Platform.isMacOS) {
+      try {
+        final res = await Process.run('open', [dirPath]);
+        if (res.exitCode == 0) return null;
+      } catch (_) {}
     }
     return dirPath;
+  }
+
+  Future<String?> openAppDataDirectory() async {
+    final dirPath = await getAppDataDirectoryPath();
+    return openDirectoryOrFallback(dirPath);
   }
 
   String _normalizeDroppedPath(String rawPath) {
@@ -987,9 +1001,43 @@ class AuraPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleAbLoop() {
-    abLoopEnabled = !abLoopEnabled;
+  void clearClipPoints() {
+    clipStart = null;
+    clipEnd = null;
+    abLoopEnabled = false;
     notifyListeners();
+  }
+
+  Future<void> toggleAbLoop() async {
+    abLoopEnabled = !abLoopEnabled;
+    if (abLoopEnabled) {
+      if (clipStart != null && clipEnd != null && clipEnd! > clipStart!) {
+        if (position < clipStart! || position >= clipEnd!) {
+          await player.seek(clipStart!);
+        }
+      }
+      if (!playing) {
+        await player.play();
+      }
+    }
+    notifyListeners();
+  }
+
+  String get currentExportDirectoryPath {
+    if (customExportDir != null && customExportDir!.isNotEmpty) {
+      return customExportDir!;
+    }
+    if (currentItem != null) {
+      return p.dirname(currentItem!.path);
+    }
+    return '';
+  }
+
+  Future<String?> openExportDirectory() async {
+    final dirPath = currentExportDirectoryPath.isNotEmpty
+        ? currentExportDirectoryPath
+        : await getAppDataDirectoryPath();
+    return openDirectoryOrFallback(dirPath);
   }
 
   void setCustomExportDir(String? dirPath) {
@@ -1032,6 +1080,13 @@ class AuraPlayerController extends ChangeNotifier {
     }
   }
 
+  Future<void> cancelClipExport() async {
+    if (!isExporting) return;
+    exportLog = '正在中止导出...';
+    notifyListeners();
+    await _ffmpegService.cancelExport();
+  }
+
   Future<void> runClipExport({
     required ClipExportFormat format,
     required int fps,
@@ -1039,6 +1094,7 @@ class AuraPlayerController extends ChangeNotifier {
     required int crf,
     String? overrideOutputDir,
   }) async {
+    if (isExporting) return;
     final item = currentItem;
     if (item == null || clipStart == null || clipEnd == null) return;
     if (clipEnd! <= clipStart!) return;
@@ -1091,6 +1147,10 @@ class AuraPlayerController extends ChangeNotifier {
         },
       );
       lastExportedFile = outputPath;
+    } on ExportCancelledException {
+      lastExportedFile = null;
+      exportProgress = 0.0;
+      exportLog = '已手动中止导出';
     } catch (e) {
       exportLog = '导出错误: $e';
     } finally {
