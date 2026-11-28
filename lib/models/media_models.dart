@@ -8,6 +8,8 @@ enum DanmakuMode { scroll, top, bottom }
 
 enum ClipExportFormat { mp4Copy, mp4Encode, gif, avif }
 
+enum PlayerDrawerKind { tracks, clip, queue, mpv }
+
 class MediaItem {
   final String id;
   final String path;

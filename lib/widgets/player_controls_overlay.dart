@@ -4,8 +4,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controllers/player_controller.dart';
+import '../models/media_models.dart';
+import 'clip_export_sheet.dart';
+import 'mpv_settings_sheet.dart';
+import 'queue_history_sheet.dart';
+import 'tracks_chapters_sheet.dart';
 
-enum _ControlPopupKind { openMedia, volume, speed }
+enum _ControlPopupKind { more, volume, speed }
 
 class PlayerControlsOverlay extends StatefulWidget {
   final AuraPlayerController controller;
@@ -13,10 +18,9 @@ class PlayerControlsOverlay extends StatefulWidget {
   final ValueChanged<bool> onVisibilityChanged;
   final Future<void> Function() onStopMedia;
   final VoidCallback onMediaOpened;
-  final VoidCallback onOpenTracks;
-  final VoidCallback onOpenClip;
-  final VoidCallback onOpenMpvSettings;
-  final VoidCallback onOpenQueue;
+  final PlayerDrawerKind? activeDrawer;
+  final ValueChanged<PlayerDrawerKind> onToggleDrawer;
+  final VoidCallback onCloseDrawer;
   final VoidCallback onToggleFullscreen;
   final bool isFullscreen;
   final double leftContentInset;
@@ -31,10 +35,9 @@ class PlayerControlsOverlay extends StatefulWidget {
     required this.onVisibilityChanged,
     required this.onStopMedia,
     required this.onMediaOpened,
-    required this.onOpenTracks,
-    required this.onOpenClip,
-    required this.onOpenMpvSettings,
-    required this.onOpenQueue,
+    required this.activeDrawer,
+    required this.onToggleDrawer,
+    required this.onCloseDrawer,
     required this.onToggleFullscreen,
     required this.isFullscreen,
     this.leftContentInset = 0,
@@ -54,8 +57,9 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   _ControlPopupKind? _activePopup;
   bool _controlsMounted = false;
+  int _queueTabIndex = 0;
   final GlobalKey _stackKey = GlobalKey();
-  final GlobalKey _openMediaKey = GlobalKey();
+  final GlobalKey _moreKey = GlobalKey();
   final GlobalKey _speedKey = GlobalKey();
   final GlobalKey _volumeKey = GlobalKey();
   Rect? _anchorRect;
@@ -85,7 +89,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   Rect? _resolveAnchorRect(_ControlPopupKind kind) {
     final key = switch (kind) {
-      _ControlPopupKind.openMedia => _openMediaKey,
+      _ControlPopupKind.more => _moreKey,
       _ControlPopupKind.volume => _volumeKey,
       _ControlPopupKind.speed => _speedKey,
     };
@@ -170,9 +174,15 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
       return KeyEventResult.ignored;
     }
 
-    if (key == LogicalKeyboardKey.escape && _activePopup != null) {
-      _closePopup();
-      return KeyEventResult.handled;
+    if (key == LogicalKeyboardKey.escape) {
+      if (_activePopup != null) {
+        _closePopup();
+        return KeyEventResult.handled;
+      }
+      if (widget.activeDrawer != null) {
+        widget.onCloseDrawer();
+        return KeyEventResult.handled;
+      }
     }
 
     final c = widget.controller;
@@ -368,7 +378,44 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildOpenMediaPopup(AuraPlayerController c, ColorScheme cs) {
+  Widget _buildMoreMenuItem({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required ColorScheme cs,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? cs.primary : Colors.white,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? cs.primary : Colors.white,
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMorePopup(AuraPlayerController c, ColorScheme cs) {
     return Material(
       color: cs.surfaceContainerHigh.withValues(alpha: 0.96),
       elevation: 10,
@@ -378,67 +425,134 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
       ),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
-        width: 156,
+        width: 224,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            InkWell(
-              onTap: () async {
-                _closePopup();
-                final opened = await c.pickFiles();
-                if (opened) {
-                  widget.onMediaOpened();
-                }
-              },
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                child: Row(
-                  children: [
-                    Icon(Icons.file_open_rounded, size: 18, color: Colors.white),
-                    SizedBox(width: 10),
-                    Text(
-                      '打开文件',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
+            ValueListenableBuilder<bool>(
+              valueListenable: c.statsOverlayVisible,
+              builder: (context, statsOpen, _) => _buildMoreMenuItem(
+                icon: Icons.analytics_outlined,
+                label: '实时性能调试浮层 (I)',
+                selected: statsOpen,
+                cs: cs,
+                onTap: () {
+                  _closePopup();
+                  c.toggleStatsOverlay();
+                },
               ),
             ),
             Divider(height: 1, color: Colors.white.withValues(alpha: 0.1)),
-            InkWell(
-              onTap: () async {
+            _buildMoreMenuItem(
+              icon: Icons.picture_in_picture_alt,
+              label: '画中画 (PiP)',
+              selected: false,
+              cs: cs,
+              onTap: () {
                 _closePopup();
-                final opened = await c.pickFolder();
-                if (opened) {
-                  widget.onMediaOpened();
-                }
+                c.enterPictureInPicture();
               },
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.create_new_folder_outlined,
-                      size: 18,
-                      color: Colors.white,
-                    ),
-                    SizedBox(width: 10),
-                    Text(
-                      '扫描文件夹',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
+            ),
+            Divider(height: 1, color: Colors.white.withValues(alpha: 0.1)),
+            _buildMoreMenuItem(
+              icon: Icons.content_cut,
+              label: '片段切割 / GIF & AVIF 导出',
+              selected: widget.activeDrawer == PlayerDrawerKind.clip,
+              cs: cs,
+              onTap: () {
+                _closePopup();
+                widget.onToggleDrawer(PlayerDrawerKind.clip);
+              },
+            ),
+            Divider(height: 1, color: Colors.white.withValues(alpha: 0.1)),
+            _buildMoreMenuItem(
+              icon: Icons.tune_rounded,
+              label: '引擎与 mpv.conf',
+              selected: widget.activeDrawer == PlayerDrawerKind.mpv,
+              cs: cs,
+              onTap: () {
+                _closePopup();
+                widget.onToggleDrawer(PlayerDrawerKind.mpv);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRightDrawerPanel(
+    AuraPlayerController c,
+    ColorScheme cs,
+    PlayerDrawerKind kind,
+  ) {
+    final (title, icon) = switch (kind) {
+      PlayerDrawerKind.tracks => ('轨道 / 章节 / 弹幕', Icons.layers_rounded),
+      PlayerDrawerKind.clip => ('片段剪辑与导出', Icons.content_cut),
+      PlayerDrawerKind.queue => ('播放队列与历史', Icons.queue_music_rounded),
+      PlayerDrawerKind.mpv => ('mpv 引擎与滤镜', Icons.tune_rounded),
+    };
+
+    return Material(
+      color: cs.surfaceContainerLow.withValues(alpha: 0.96),
+      elevation: 10,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(18),
+          bottomLeft: Radius.circular(18),
+        ),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: EdgeInsets.only(right: widget.rightContentInset),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                10 + widget.topContentInset,
+                8,
+                10,
               ),
+              child: Row(
+                children: [
+                  Icon(icon, size: 20, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: widget.onCloseDrawer,
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: switch (kind) {
+                PlayerDrawerKind.tracks => TracksChaptersSheet(controller: c),
+                PlayerDrawerKind.clip => ClipExportSheet(controller: c),
+                PlayerDrawerKind.queue => QueueHistorySheet(
+                    controller: c,
+                    tabIndex: _queueTabIndex,
+                    onTabChanged: (idx) => setState(() => _queueTabIndex = idx),
+                    onMediaOpened: widget.onMediaOpened,
+                  ),
+                PlayerDrawerKind.mpv => MpvSettingsSheet(
+                    controller: c,
+                    onApplied: widget.onCloseDrawer,
+                  ),
+              },
             ),
           ],
         ),
@@ -622,6 +736,10 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                         final anchor = activeKind != null
                             ? (_anchorRect ?? _resolveAnchorRect(activeKind))
                             : null;
+                        final isWide = constraints.maxWidth >= 720;
+                        final drawerWidth = isWide
+                            ? 400.0
+                            : (constraints.maxWidth * 0.88).clamp(280.0, 380.0);
 
                         return Stack(
                           key: _stackKey,
@@ -637,104 +755,85 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                           ),
 
                     Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        // Top Bar Scrim
-                        _wrapControlBarrier(
-                          onTap: _closePopup,
-                          child: Container(
-                            padding: EdgeInsets.fromLTRB(
-                              16 + widget.leftContentInset,
-                              12 + widget.topContentInset,
-                              16 + widget.rightContentInset,
-                              20,
-                            ),
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.black87, Colors.transparent],
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        c.currentItem?.title ?? '未选择媒体',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(color: Colors.white),
+                        Expanded(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              // Top Bar Scrim (title & metadata only)
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: _wrapControlBarrier(
+                                  onTap: _closePopup,
+                                  child: Container(
+                                    padding: EdgeInsets.fromLTRB(
+                                      16 + widget.leftContentInset,
+                                      12 + widget.topContentInset,
+                                      16 + widget.rightContentInset,
+                                      20,
+                                    ),
+                                    decoration: const BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.black87,
+                                          Colors.transparent,
+                                        ],
                                       ),
-                                      if (c.videoParams.w != null)
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
                                         Text(
-                                          '${c.videoParams.w}×${c.videoParams.h} · ${c.videoFps.toStringAsFixed(2)} fps · hwdec:${c.preferences.hwdecMode}',
+                                          c.currentItem?.title ?? '未选择媒体',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: Theme.of(context)
                                               .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                            color: Colors.white70,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
+                                              .titleMedium
+                                              ?.copyWith(color: Colors.white),
                                         ),
-                                    ],
+                                        if (c.videoParams.w != null)
+                                          Text(
+                                            '${c.videoParams.w}×${c.videoParams.h} · ${c.videoFps.toStringAsFixed(2)} fps · hwdec:${c.preferences.hwdecMode}',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                              color: Colors.white70,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                ValueListenableBuilder<bool>(
-                                  valueListenable: c.statsOverlayVisible,
-                                  builder: (context, statsOpen, _) =>
-                                      IconButton.filledTonal(
-                                    tooltip: '实时性能调试浮层 (I)',
-                                    isSelected: statsOpen,
-                                    onPressed: () {
-                                      _closePopup();
-                                      c.toggleStatsOverlay();
-                                    },
-                                    icon: const Icon(Icons.analytics_outlined),
+                              ),
+
+                              // Non-modal right drawer inside overlay: covers top title scrim, avoids bottom bar
+                              if (widget.activeDrawer != null)
+                                Positioned(
+                                  top: 0,
+                                  right: 0,
+                                  bottom: 4,
+                                  width: drawerWidth,
+                                  child: _wrapControlBarrier(
+                                    onTap: _closePopup,
+                                    child: _buildRightDrawerPanel(
+                                      c,
+                                      cs,
+                                      widget.activeDrawer!,
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                IconButton.filledTonal(
-                                  tooltip: '匹配弹弹play 弹幕',
-                                  onPressed: () {
-                                    _closePopup();
-                                    c.matchDandanplayForCurrent();
-                                  },
-                                  icon: Icon(
-                                    c.danmakuConfig.enabled
-                                        ? Icons.subtitles_rounded
-                                        : Icons.subtitles_off_rounded,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton.filledTonal(
-                                  tooltip: '画中画 (PiP)',
-                                  onPressed: () {
-                                    _closePopup();
-                                    c.enterPictureInPicture();
-                                  },
-                                  icon: const Icon(Icons.picture_in_picture_alt),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton.filledTonal(
-                                  tooltip: '引擎与 mpv.conf',
-                                  onPressed: () {
-                                    _closePopup();
-                                    widget.onOpenMpvSettings();
-                                  },
-                                  icon: const Icon(Icons.tune_rounded),
-                                ),
-                              ],
-                            ),
+                            ],
                           ),
                         ),
 
@@ -905,20 +1004,6 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                                             },
                                             icon: const Icon(Icons.stop_rounded),
                                           ),
-                                          IconButton(
-                                            key: _openMediaKey,
-                                            color: _activePopup ==
-                                                    _ControlPopupKind.openMedia
-                                                ? cs.primary
-                                                : Colors.white,
-                                            tooltip: '打开文件或文件夹',
-                                            onPressed: () => _togglePopup(
-                                              _ControlPopupKind.openMedia,
-                                            ),
-                                            icon: const Icon(
-                                              Icons.folder_open_rounded,
-                                            ),
-                                          ),
                                         ],
                                       ),
                                       Row(
@@ -985,34 +1070,98 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                                             ),
                                           ),
                                           IconButton(
-                                            color: Colors.white,
+                                            color: c.danmakuConfig.enabled
+                                                ? Colors.white
+                                                : Colors.white54,
+                                            tooltip: '匹配弹弹play 弹幕',
+                                            onPressed: () {
+                                              _closePopup();
+                                              c.matchDandanplayForCurrent();
+                                            },
+                                            icon: Icon(
+                                              c.danmakuConfig.enabled
+                                                  ? Icons.subtitles_rounded
+                                                  : Icons.subtitles_off_rounded,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            style: IconButton.styleFrom(
+                                              backgroundColor: widget
+                                                          .activeDrawer ==
+                                                      PlayerDrawerKind.tracks
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.16)
+                                                  : null,
+                                            ),
+                                            color: widget.activeDrawer ==
+                                                    PlayerDrawerKind.tracks
+                                                ? cs.primary
+                                                : Colors.white,
                                             tooltip: '轨道 / 章节 / 弹幕',
                                             onPressed: () {
                                               _closePopup();
-                                              widget.onOpenTracks();
+                                              widget.onToggleDrawer(
+                                                PlayerDrawerKind.tracks,
+                                              );
                                             },
                                             icon: const Icon(
                                               Icons.layers_rounded,
                                             ),
                                           ),
                                           IconButton(
-                                            color: Colors.white,
-                                            tooltip: '片段切割 / GIF & AVIF 导出',
-                                            onPressed: () {
-                                              _closePopup();
-                                              widget.onOpenClip();
-                                            },
-                                            icon: const Icon(Icons.content_cut),
-                                          ),
-                                          IconButton(
-                                            color: Colors.white,
+                                            style: IconButton.styleFrom(
+                                              backgroundColor: widget
+                                                          .activeDrawer ==
+                                                      PlayerDrawerKind.queue
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.16)
+                                                  : null,
+                                            ),
+                                            color: widget.activeDrawer ==
+                                                    PlayerDrawerKind.queue
+                                                ? cs.primary
+                                                : Colors.white,
                                             tooltip: '播放队列与历史',
                                             onPressed: () {
                                               _closePopup();
-                                              widget.onOpenQueue();
+                                              widget.onToggleDrawer(
+                                                PlayerDrawerKind.queue,
+                                              );
                                             },
                                             icon: const Icon(
                                               Icons.queue_music_rounded,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            key: _moreKey,
+                                            style: IconButton.styleFrom(
+                                              backgroundColor: (_activePopup ==
+                                                          _ControlPopupKind
+                                                              .more ||
+                                                      widget.activeDrawer ==
+                                                          PlayerDrawerKind
+                                                              .clip ||
+                                                      widget.activeDrawer ==
+                                                          PlayerDrawerKind.mpv)
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.16)
+                                                  : null,
+                                            ),
+                                            color: (_activePopup ==
+                                                        _ControlPopupKind
+                                                            .more ||
+                                                    widget.activeDrawer ==
+                                                        PlayerDrawerKind.clip ||
+                                                    widget.activeDrawer ==
+                                                        PlayerDrawerKind.mpv)
+                                                ? cs.primary
+                                                : Colors.white,
+                                            tooltip: '更多工具与设置',
+                                            onPressed: () => _togglePopup(
+                                              _ControlPopupKind.more,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.more_vert_rounded,
                                             ),
                                           ),
                                         ],
@@ -1031,7 +1180,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                         if (activeKind != null && anchor != null)
                           () {
                             final popupWidth = switch (activeKind) {
-                              _ControlPopupKind.openMedia => 156.0,
+                              _ControlPopupKind.more => 224.0,
                               _ControlPopupKind.volume => 60.0,
                               _ControlPopupKind.speed => 244.0,
                             };
@@ -1045,8 +1194,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                                 .clamp(12.0, (stackH - 12.0).clamp(12.0, double.infinity));
 
                             final Widget popupChild = switch (activeKind) {
-                              _ControlPopupKind.openMedia =>
-                                _buildOpenMediaPopup(c, cs),
+                              _ControlPopupKind.more => _buildMorePopup(c, cs),
                               _ControlPopupKind.volume =>
                                 _buildVolumePopup(c, cs),
                               _ControlPopupKind.speed => _SpeedRulerPopup(

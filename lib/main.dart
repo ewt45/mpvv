@@ -38,13 +38,65 @@ Future<void> main() async {
     } catch (_) {}
   }
 
-  runApp(AuraMpvApp(controller: controller));
+  final (initialLightDynamic, initialDarkDynamic) =
+      await _resolveInitialDynamicSchemes();
+
+  runApp(
+    AuraMpvApp(
+      controller: controller,
+      initialLightDynamic: initialLightDynamic,
+      initialDarkDynamic: initialDarkDynamic,
+    ),
+  );
+}
+
+Future<(ColorScheme?, ColorScheme?)> _resolveInitialDynamicSchemes() async {
+  try {
+    final corePalette = await DynamicColorPlugin.getCorePalette().timeout(
+      const Duration(milliseconds: 500),
+      onTimeout: () => null,
+    );
+    if (corePalette != null) {
+      return (
+        corePalette.toColorScheme(),
+        corePalette.toColorScheme(brightness: Brightness.dark),
+      );
+    }
+  } catch (_) {}
+
+  try {
+    final accentColor = await DynamicColorPlugin.getAccentColor().timeout(
+      const Duration(milliseconds: 500),
+      onTimeout: () => null,
+    );
+    if (accentColor != null) {
+      return (
+        ColorScheme.fromSeed(
+          seedColor: accentColor,
+          brightness: Brightness.light,
+        ),
+        ColorScheme.fromSeed(
+          seedColor: accentColor,
+          brightness: Brightness.dark,
+        ),
+      );
+    }
+  } catch (_) {}
+
+  return (null, null);
 }
 
 class AuraMpvApp extends StatefulWidget {
   final AuraPlayerController controller;
+  final ColorScheme? initialLightDynamic;
+  final ColorScheme? initialDarkDynamic;
 
-  const AuraMpvApp({super.key, required this.controller});
+  const AuraMpvApp({
+    super.key,
+    required this.controller,
+    this.initialLightDynamic,
+    this.initialDarkDynamic,
+  });
 
   @override
   State<AuraMpvApp> createState() => _AuraMpvAppState();
@@ -123,12 +175,16 @@ class _AuraMpvAppState extends State<AuraMpvApp> {
         final seed = Color(seedValue);
         return DynamicColorBuilder(
           builder: (lightDynamic, darkDynamic) {
-            final lightScheme = lightDynamic ??
+            final effectiveLightDynamic =
+                lightDynamic ?? widget.initialLightDynamic;
+            final effectiveDarkDynamic =
+                darkDynamic ?? widget.initialDarkDynamic;
+            final lightScheme = effectiveLightDynamic ??
                 ColorScheme.fromSeed(
                   seedColor: seed,
                   brightness: Brightness.light,
                 );
-            final darkScheme = darkDynamic ??
+            final darkScheme = effectiveDarkDynamic ??
                 ColorScheme.fromSeed(
                   seedColor: seed,
                   brightness: Brightness.dark,
