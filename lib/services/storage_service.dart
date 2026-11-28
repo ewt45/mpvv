@@ -1,0 +1,273 @@
+import 'dart:convert';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+import '../models/media_models.dart';
+
+class StorageService {
+  static const _prefsKey = 'aurampv_prefs_v1';
+  static const _dbFileName = 'aurampv.db';
+
+  Database? _db;
+  Future<Database>? _openingDbFuture;
+
+  Future<Database> _getDb() {
+    final existing = _db;
+    if (existing != null && existing.isOpen) {
+      return Future.value(existing);
+    }
+    return _openingDbFuture ??= _openDb();
+  }
+
+  Future<Database> _openDb() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final dbPath = p.join(dir.path, _dbFileName);
+
+      final db = await openDatabase(
+        dbPath,
+        version: 2,
+        onConfigure: (db) async {
+          try {
+            await db.rawQuery('PRAGMA journal_mode = WAL;');
+            await db.rawQuery('PRAGMA synchronous = NORMAL;');
+          } catch (_) {}
+        },
+        onCreate: (db, version) async {
+          await _createTables(db);
+        },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          await _createTables(db);
+        },
+      );
+
+      _db = db;
+      return db;
+    } finally {
+      _openingDbFuture = null;
+    }
+  }
+
+  Future<void> _createTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS playlist (
+        path TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        folder_path TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        last_position_ms INTEGER NOT NULL DEFAULT 0,
+        last_played_at INTEGER,
+        external_subtitle_path TEXT,
+        dandan_episode_id INTEGER,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS history (
+        path TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        folder_path TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        last_position_ms INTEGER NOT NULL DEFAULT 0,
+        last_played_at INTEGER NOT NULL DEFAULT 0,
+        external_subtitle_path TEXT,
+        dandan_episode_id INTEGER
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_history_last_played
+      ON history (last_played_at DESC)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    ''');
+  }
+
+  // --- Playlist (SQLite) ---
+
+  Future<List<MediaItem>> loadPlaylist() async {
+    final db = await _getDb();
+    final rows = await db.query('playlist', orderBy: 'sort_order ASC');
+    return rows.map(_fromRow).toList();
+  }
+
+  Future<void> addPlaylistItems(List<MediaItem> items) async {
+    if (items.isEmpty) return;
+    final db = await _getDb();
+    await db.transaction((txn) async {
+      final maxRows = await txn.rawQuery(
+        'SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM playlist',
+      );
+      final startOrder = (maxRows.first['next_order'] as num?)?.toInt() ?? 0;
+
+      final batch = txn.batch();
+      for (int i = 0; i < items.length; i++) {
+        batch.insert(
+          'playlist',
+          _toPlaylistRow(items[i], sortOrder: startOrder + i),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<void> removePlaylistItem(String path) async {
+    final db = await _getDb();
+    await db.delete('playlist', where: 'path = ?', whereArgs: [path]);
+  }
+
+  Future<void> clearPlaylist() async {
+    final db = await _getDb();
+    await db.delete('playlist');
+  }
+
+  // --- History & Resume Position (SQLite) ---
+
+  Future<List<MediaItem>> loadHistory({int limit = 200}) async {
+    final db = await _getDb();
+    final rows = await db.query(
+      'history',
+      orderBy: 'last_played_at DESC',
+      limit: limit,
+    );
+    return rows.map(_fromRow).toList();
+  }
+
+  Future<void> upsertHistoryItem(MediaItem item) async {
+    final db = await _getDb();
+    await db.insert(
+      'history',
+      _toHistoryRow(item),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> clearHistory() async {
+    final db = await _getDb();
+    await db.delete('history');
+  }
+
+  Future<void> trimHistory({int maxEntries = 200}) async {
+    final db = await _getDb();
+    await db.rawDelete(
+      '''
+      DELETE FROM history
+      WHERE path NOT IN (
+        SELECT path FROM history
+        ORDER BY last_played_at DESC
+        LIMIT ?
+      )
+      ''',
+      [maxEntries],
+    );
+  }
+
+  // --- Preferences (SQLite) ---
+
+  Future<MpvPreferences> loadPreferences() async {
+    final db = await _getDb();
+    final rows = await db.query(
+      'settings',
+      columns: const ['value'],
+      where: 'key = ?',
+      whereArgs: const [_prefsKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const MpvPreferences();
+    final raw = rows.first['value'] as String?;
+    if (raw == null || raw.isEmpty) return const MpvPreferences();
+    try {
+      return MpvPreferences.fromJsonString(raw);
+    } catch (_) {
+      return const MpvPreferences();
+    }
+  }
+
+  Future<void> savePreferences(MpvPreferences mpvPrefs) async {
+    final db = await _getDb();
+    await db.insert(
+      'settings',
+      {
+        'key': _prefsKey,
+        'value': jsonEncode(mpvPrefs.toJson()),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> close() async {
+    final db = _db;
+    _db = null;
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
+  }
+
+  Map<String, Object?> _toPlaylistRow(
+    MediaItem item, {
+    required int sortOrder,
+  }) {
+    return {
+      'path': item.path,
+      'id': item.id,
+      'title': item.title,
+      'kind': item.kind.name,
+      'folder_path': item.folderPath,
+      'duration_ms': item.durationMs,
+      'last_position_ms': item.lastPositionMs,
+      'last_played_at': item.lastPlayedAt?.millisecondsSinceEpoch,
+      'external_subtitle_path': item.externalSubtitlePath,
+      'dandan_episode_id': item.dandanEpisodeId,
+      'sort_order': sortOrder,
+    };
+  }
+
+  Map<String, Object?> _toHistoryRow(MediaItem item) {
+    return {
+      'path': item.path,
+      'id': item.id,
+      'title': item.title,
+      'kind': item.kind.name,
+      'folder_path': item.folderPath,
+      'duration_ms': item.durationMs,
+      'last_position_ms': item.lastPositionMs,
+      'last_played_at':
+          (item.lastPlayedAt ?? DateTime.now()).millisecondsSinceEpoch,
+      'external_subtitle_path': item.externalSubtitlePath,
+      'dandan_episode_id': item.dandanEpisodeId,
+    };
+  }
+
+  MediaItem _fromRow(Map<String, Object?> row) {
+    final lastPlayedMs = row['last_played_at'] as int?;
+    final kindName = row['kind'] as String? ?? 'video';
+    return MediaItem(
+      id: row['id'] as String,
+      path: row['path'] as String,
+      title: row['title'] as String,
+      kind: MediaKind.values.firstWhere(
+        (e) => e.name == kindName,
+        orElse: () => MediaKind.video,
+      ),
+      folderPath: row['folder_path'] as String? ?? '',
+      durationMs: (row['duration_ms'] as num?)?.toInt() ?? 0,
+      lastPositionMs: (row['last_position_ms'] as num?)?.toInt() ?? 0,
+      lastPlayedAt: (lastPlayedMs != null && lastPlayedMs > 0)
+          ? DateTime.fromMillisecondsSinceEpoch(lastPlayedMs)
+          : null,
+      externalSubtitlePath: row['external_subtitle_path'] as String?,
+      dandanEpisodeId: (row['dandan_episode_id'] as num?)?.toInt(),
+    );
+  }
+}

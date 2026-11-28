@@ -1,0 +1,156 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+import 'package:audio_service/audio_service.dart';
+import 'package:dynamic_color/dynamic_color.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:sqflite/sqflite.dart' as sqflite;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' as sqflite_ffi;
+import 'package:window_manager/window_manager.dart';
+import 'controllers/player_controller.dart';
+import 'screens/home_screen.dart';
+import 'services/audio_handler.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
+
+  if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+    sqflite_ffi.sqfliteFfiInit();
+    sqflite.databaseFactory = sqflite_ffi.databaseFactoryFfi;
+  }
+
+  final controller = AuraPlayerController();
+  await controller.initialize();
+
+  if (Platform.isAndroid && controller.preferences.backgroundAudioEnabled) {
+    try {
+      final handler = await AudioService.init(
+        builder: () => AuraAudioHandler(controller.player),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.aurampv.player.channel.audio',
+          androidNotificationChannelName: 'AuraMPV 后台媒体播放',
+          androidNotificationOngoing: true,
+        ),
+      );
+      controller.audioHandler = handler;
+    } catch (_) {}
+  }
+
+  runApp(AuraMpvApp(controller: controller));
+}
+
+class AuraMpvApp extends StatefulWidget {
+  final AuraPlayerController controller;
+
+  const AuraMpvApp({super.key, required this.controller});
+
+  @override
+  State<AuraMpvApp> createState() => _AuraMpvAppState();
+}
+
+class _AuraMpvAppState extends State<AuraMpvApp> {
+  AppLifecycleListener? _lifecycleListener;
+  bool _closingWindow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: () async {
+        await widget.controller.shutdown();
+        return AppExitResponse.exit;
+      },
+    );
+
+    if (Platform.isLinux) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _attachLinuxWindowHooks();
+      });
+    }
+  }
+
+  void _attachLinuxWindowHooks() {
+    try {
+      final window = WindowManager.instance.getCurrent();
+      if (window == null) return;
+
+      window.title = 'AuraMPV';
+      window.minimumSize = const Size(720, 480).toNative();
+      window.setSize(const Size(1280, 760).toNative(), false);
+
+      window.addListener((event) {
+        if (event is WindowCloseRequestedEvent) {
+          if (widget.controller.isDisposed) {
+            return;
+          }
+          // Cancel immediate GTK/OpenGL teardown while libmpv & Video texture
+          // are gracefully released, then re-issue window.close().
+          event.request.cancel();
+          if (!_closingWindow) {
+            _closingWindow = true;
+            unawaited(_shutdownAndCloseWindow());
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _shutdownAndCloseWindow() async {
+    try {
+      await widget.controller.shutdown();
+    } finally {
+      try {
+        WindowManager.instance.getCurrent()?.close();
+      } catch (_) {}
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<(int, bool)>(
+      valueListenable: widget.controller.themeConfigNotifier,
+      child: HomeScreen(controller: widget.controller),
+      builder: (context, themeCfg, homeChild) {
+        final (seedValue, useDarkTheme) = themeCfg;
+        final seed = Color(seedValue);
+        return DynamicColorBuilder(
+          builder: (lightDynamic, darkDynamic) {
+            final lightScheme = lightDynamic ??
+                ColorScheme.fromSeed(
+                  seedColor: seed,
+                  brightness: Brightness.light,
+                );
+            final darkScheme = darkDynamic ??
+                ColorScheme.fromSeed(
+                  seedColor: seed,
+                  brightness: Brightness.dark,
+                );
+
+            return MaterialApp(
+              title: 'AuraMPV',
+              debugShowCheckedModeBanner: true,
+              themeMode: useDarkTheme ? ThemeMode.dark : ThemeMode.light,
+              theme: ThemeData(
+                useMaterial3: true,
+                colorScheme: lightScheme,
+              ),
+              darkTheme: ThemeData(
+                useMaterial3: true,
+                colorScheme: darkScheme,
+              ),
+              home: homeChild,
+            );
+          },
+        );
+      },
+    );
+  }
+}

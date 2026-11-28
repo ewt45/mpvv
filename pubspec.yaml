@@ -1,0 +1,65 @@
+name: aura_mpv
+description: Material 3 cross-platform Flutter + libmpv media player for Linux x64 and Android with Dandanplay danmaku and FFmpeg clip/GIF/AVIF export.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.1
+
+  # Core libmpv playback engine
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
+  media_kit_libs_android_video: ^1.3.8
+
+  # Material 3 dynamic theming
+  dynamic_color: ^2.1.0
+
+  # File & directory picking, drag-and-drop, paths, persistence
+  file_picker: ^13.4.1
+  desktop_drop: ^0.7.1
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  sqflite: ^2.4.2
+  sqflite_common_ffi: ^2.4.0
+
+  # Dandanplay danmaku API, MD5 hash & XML/JSON parsing
+  crypto: ^3.0.7
+  http: ^1.6.0
+  xml: ^7.1.0
+
+  # Cross-platform FFmpeg clip trimming & GIF/AVIF transcoding (Android)
+  ffmpeg_kit_flutter_new: ^5.0.0
+
+  # Android background audio service & Picture-in-Picture
+  audio_service: ^0.18.19
+  floating: ^6.0.0
+
+  # Desktop window management (Linux x64)
+  window_manager: ^0.7.1
+
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+# media_kit 在 flutter 3.38+ 上无法绑定 egl 导致回退到软件输出（终端可以看到日志）
+# 在上游合并前先用别的的补丁
+# https://github.com/media-kit/media-kit/issues/1404
+# https://github.com/media-kit/media-kit/pull/1466
+dependency_overrides:
+  media_kit_video:
+    git:
+      url: https://github.com/freeKC/media-kit.git
+      ref: fix-linux-egl
+      path: media_kit_video
+
+flutter:
+  uses-material-design: true
