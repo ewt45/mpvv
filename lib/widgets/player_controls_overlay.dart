@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -5,9 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controllers/player_controller.dart';
 import '../models/media_models.dart';
+import 'app_settings_sheet.dart';
 import 'clip_export_sheet.dart';
-import 'mpv_settings_sheet.dart';
 import 'queue_history_sheet.dart';
+import 'shortcut_utils.dart';
 import 'tracks_chapters_sheet.dart';
 
 enum _ControlPopupKind { more, volume, speed }
@@ -53,11 +55,19 @@ class PlayerControlsOverlay extends StatefulWidget {
 class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   double _virtualBrightness = 0.7;
   String? _gestureFeedback;
+  String? _persistentHudMessage;
   final FocusNode _focusNode = FocusNode();
 
   _ControlPopupKind? _activePopup;
   bool _controlsMounted = false;
+  bool _isRecordingShortcut = false;
   int _queueTabIndex = 0;
+
+  Timer? _seekBoostTimer;
+  String? _heldBoostCombo;
+  String? _heldBoostBaseKey;
+  bool _boostActive = false;
+  double? _rateBeforeBoost;
   final GlobalKey _stackKey = GlobalKey();
   final GlobalKey _moreKey = GlobalKey();
   final GlobalKey _speedKey = GlobalKey();
@@ -165,16 +175,71 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     _showHudFeedback(willPlay ? '播放' : '暂停');
   }
 
+  bool _isEditableTextFocused() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    if (ctx.widget is EditableText) return true;
+    return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  void _cancelSeekBoost({bool restoreRate = true, bool showRestoredHud = false}) {
+    _seekBoostTimer?.cancel();
+    _seekBoostTimer = null;
+    final wasActive = _boostActive;
+    final origin = _rateBeforeBoost;
+    _heldBoostCombo = null;
+    _heldBoostBaseKey = null;
+    _boostActive = false;
+    _rateBeforeBoost = null;
+    if (_persistentHudMessage != null) {
+      if (mounted) {
+        setState(() => _persistentHudMessage = null);
+      } else {
+        _persistentHudMessage = null;
+      }
+    }
+    if (wasActive && restoreRate && origin != null) {
+      widget.controller.setPlaybackRate(origin);
+      if (showRestoredHud && mounted) {
+        _showHudFeedback('恢复 ${origin.toStringAsFixed(1)}x');
+      }
+    }
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    final key = event.logicalKey;
-    final isRepeatSeek = event is KeyRepeatEvent &&
-        (key == LogicalKeyboardKey.arrowRight ||
-            key == LogicalKeyboardKey.arrowLeft);
-    if (event is! KeyDownEvent && !isRepeatSeek) {
+    if (_isRecordingShortcut) {
       return KeyEventResult.ignored;
     }
 
-    if (key == LogicalKeyboardKey.escape) {
+    final key = event.logicalKey;
+    final c = widget.controller;
+
+    if (event is KeyUpEvent) {
+      if (_heldBoostBaseKey != null &&
+          canonicalBaseKeyName(key) == _heldBoostBaseKey) {
+        final wasBoostActive = _boostActive;
+        _cancelSeekBoost(
+          restoreRate: true,
+          showRestoredHud: wasBoostActive,
+        );
+        if (!wasBoostActive) {
+          c.player.seek(c.position + const Duration(seconds: 5));
+          _showHudFeedback('+5s');
+        }
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (_isEditableTextFocused()) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.escape && event is KeyDownEvent) {
       if (_activePopup != null) {
         _closePopup();
         return KeyEventResult.handled;
@@ -185,59 +250,139 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
       }
     }
 
-    final c = widget.controller;
+    final combo = canonicalizeKeyCombo(key);
+    if (combo == null) {
+      return KeyEventResult.ignored;
+    }
 
-    if (key == LogicalKeyboardKey.arrowRight) {
-      c.player.seek(c.position + const Duration(seconds: 5));
-      _showHudFeedback('+5s');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.arrowLeft) {
-      final target = c.position - const Duration(seconds: 5);
-      c.player.seek(target.isNegative ? Duration.zero : target);
-      _showHudFeedback('-5s');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.space) {
-      _togglePlayWithFeedback(c);
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.period) {
-      c.frameStep(forward: true);
-      _showHudFeedback('下一帧');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.comma) {
-      c.frameStep(forward: false);
-      _showHudFeedback('上一帧');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.bracketRight) {
-      final nextRate = c.normalizeRate(c.rate + 0.1);
-      c.setPlaybackRate(nextRate);
-      _showHudFeedback('${nextRate.toStringAsFixed(1)}x');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.bracketLeft) {
-      final nextRate = c.normalizeRate(c.rate - 0.1);
-      c.setPlaybackRate(nextRate);
-      _showHudFeedback('${nextRate.toStringAsFixed(1)}x');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.keyD) {
-      c.updateDanmakuConfig(
-        c.danmakuConfig.copyWith(enabled: !c.danmakuConfig.enabled),
-      );
-      _showHudFeedback(c.danmakuConfig.enabled ? '弹幕已开启' : '弹幕已关闭');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.keyI) {
-      c.toggleStatsOverlay();
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.keyA) {
-      c.setClipPointA();
-      _showHudFeedback('已标记起点 A');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.keyB) {
-      c.setClipPointB();
-      _showHudFeedback('已标记终点 B');
-      return KeyEventResult.handled;
-    } else if (key == LogicalKeyboardKey.keyF) {
-      widget.onToggleFullscreen();
+    ShortcutBinding? matched;
+    for (final b in c.preferences.shortcuts) {
+      if (b.layer == ShortcutLayer.app && b.keyCombo == combo) {
+        matched = b;
+        break;
+      }
+    }
+    matched ??= c.preferences.shortcuts.cast<ShortcutBinding?>().firstWhere(
+          (b) => b != null && b.layer == ShortcutLayer.mpv && b.keyCombo == combo,
+          orElse: () => null,
+        );
+
+    if (matched == null) {
+      return KeyEventResult.ignored;
+    }
+
+    if (matched.layer == ShortcutLayer.app && matched.appAction != null) {
+      final action = matched.appAction!;
+      final allowsRepeat = action == AppShortcutAction.seekBackward ||
+          action == AppShortcutAction.volumeUp ||
+          action == AppShortcutAction.volumeDown;
+
+      if (action == AppShortcutAction.seekForward) {
+        if (event is KeyRepeatEvent) {
+          return KeyEventResult.handled;
+        }
+        if (_heldBoostCombo == null) {
+          _heldBoostCombo = combo;
+          _heldBoostBaseKey = canonicalBaseKeyName(key);
+          _boostActive = false;
+          _rateBeforeBoost = c.rate;
+          _seekBoostTimer?.cancel();
+          _seekBoostTimer = Timer(const Duration(milliseconds: 260), () {
+            if (!mounted || _heldBoostCombo != combo) return;
+            final boostRate = c.normalizeRate(c.preferences.longPressSpeedRate);
+            _boostActive = true;
+            setState(() {
+              _persistentHudMessage =
+                  '倍速播放 ${boostRate.toStringAsFixed(1)}x >>';
+            });
+            c.setPlaybackRate(boostRate);
+          });
+        }
+        return KeyEventResult.handled;
+      }
+
+      if (event is KeyRepeatEvent && !allowsRepeat) {
+        return KeyEventResult.handled;
+      }
+
+      switch (action) {
+        case AppShortcutAction.playPause:
+          _togglePlayWithFeedback(c);
+          return KeyEventResult.handled;
+        case AppShortcutAction.seekForward:
+          return KeyEventResult.handled;
+        case AppShortcutAction.seekBackward:
+          final target = c.position - const Duration(seconds: 5);
+          c.player.seek(target.isNegative ? Duration.zero : target);
+          _showHudFeedback('-5s');
+          return KeyEventResult.handled;
+        case AppShortcutAction.frameStepForward:
+          c.frameStep(forward: true);
+          _showHudFeedback('下一帧');
+          return KeyEventResult.handled;
+        case AppShortcutAction.frameStepBackward:
+          c.frameStep(forward: false);
+          _showHudFeedback('上一帧');
+          return KeyEventResult.handled;
+        case AppShortcutAction.speedUp:
+          final nextRate = c.normalizeRate(c.rate + 0.1);
+          c.setPlaybackRate(nextRate);
+          _showHudFeedback('${nextRate.toStringAsFixed(1)}x');
+          return KeyEventResult.handled;
+        case AppShortcutAction.speedDown:
+          final nextRate = c.normalizeRate(c.rate - 0.1);
+          c.setPlaybackRate(nextRate);
+          _showHudFeedback('${nextRate.toStringAsFixed(1)}x');
+          return KeyEventResult.handled;
+        case AppShortcutAction.toggleDanmaku:
+          c.updateDanmakuConfig(
+            c.danmakuConfig.copyWith(enabled: !c.danmakuConfig.enabled),
+          );
+          _showHudFeedback(c.danmakuConfig.enabled ? '弹幕已开启' : '弹幕已关闭');
+          return KeyEventResult.handled;
+        case AppShortcutAction.toggleStatsOverlay:
+          c.toggleStatsOverlay();
+          return KeyEventResult.handled;
+        case AppShortcutAction.markClipA:
+          c.setClipPointA();
+          _showHudFeedback('已标记起点 A');
+          return KeyEventResult.handled;
+        case AppShortcutAction.markClipB:
+          c.setClipPointB();
+          _showHudFeedback('已标记终点 B');
+          return KeyEventResult.handled;
+        case AppShortcutAction.toggleFullscreen:
+          widget.onToggleFullscreen();
+          return KeyEventResult.handled;
+        case AppShortcutAction.volumeUp:
+          final nextVol = (c.volume + 5.0).clamp(0.0, 150.0);
+          c.setVolumeLevel(nextVol);
+          _showHudFeedback('音量 ${nextVol.round()}%');
+          return KeyEventResult.handled;
+        case AppShortcutAction.volumeDown:
+          final nextVol = (c.volume - 5.0).clamp(0.0, 150.0);
+          c.setVolumeLevel(nextVol);
+          _showHudFeedback('音量 ${nextVol.round()}%');
+          return KeyEventResult.handled;
+        case AppShortcutAction.toggleMute:
+          c.toggleMute();
+          _showHudFeedback(c.isMuted ? '已静音' : '取消静音');
+          return KeyEventResult.handled;
+      }
+    }
+
+    if (matched.layer == ShortcutLayer.mpv) {
+      if (event is KeyRepeatEvent) {
+        return KeyEventResult.handled;
+      }
+      final binding = matched;
+      c.executeMpvCommand(binding.mpvCommand).then((ok) {
+        if (!mounted) return;
+        _showHudFeedback(ok ? 'mpv: ${binding.label}' : 'mpv 命令无效');
+      });
       return KeyEventResult.handled;
     }
+
     return KeyEventResult.ignored;
   }
 
@@ -250,6 +395,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   @override
   void dispose() {
+    _seekBoostTimer?.cancel();
     _focusNode.dispose();
     super.dispose();
   }
@@ -467,13 +613,13 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
             ),
             Divider(height: 1, color: Colors.white.withValues(alpha: 0.1)),
             _buildMoreMenuItem(
-              icon: Icons.tune_rounded,
-              label: '引擎与 mpv.conf',
-              selected: widget.activeDrawer == PlayerDrawerKind.mpv,
+              icon: Icons.settings_rounded,
+              label: '应用设置',
+              selected: widget.activeDrawer == PlayerDrawerKind.settings,
               cs: cs,
               onTap: () {
                 _closePopup();
-                widget.onToggleDrawer(PlayerDrawerKind.mpv);
+                widget.onToggleDrawer(PlayerDrawerKind.settings);
               },
             ),
           ],
@@ -491,7 +637,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
       PlayerDrawerKind.tracks => ('轨道 / 章节 / 弹幕', Icons.layers_rounded),
       PlayerDrawerKind.clip => ('片段剪辑与导出', Icons.content_cut),
       PlayerDrawerKind.queue => ('播放队列与历史', Icons.queue_music_rounded),
-      PlayerDrawerKind.mpv => ('mpv 引擎与滤镜', Icons.tune_rounded),
+      PlayerDrawerKind.settings => ('应用设置', Icons.settings_rounded),
     };
 
     return Material(
@@ -548,9 +694,14 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                     onTabChanged: (idx) => setState(() => _queueTabIndex = idx),
                     onMediaOpened: widget.onMediaOpened,
                   ),
-                PlayerDrawerKind.mpv => MpvSettingsSheet(
+                PlayerDrawerKind.settings => AppSettingsSheet(
                     controller: c,
                     onApplied: widget.onCloseDrawer,
+                    onRecordingShortcutChanged: (recording) {
+                      if (mounted) {
+                        setState(() => _isRecordingShortcut = recording);
+                      }
+                    },
                   ),
               },
             ),
@@ -659,9 +810,16 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     final c = widget.controller;
     final cs = Theme.of(context).colorScheme;
 
+    final hudMessage = _persistentHudMessage ?? _gestureFeedback;
+
     return Focus(
       focusNode: _focusNode,
       autofocus: true,
+      onFocusChange: (hasFocus) {
+        if (!hasFocus) {
+          _cancelSeekBoost(restoreRate: true);
+        }
+      },
       onKeyEvent: _handleKeyEvent,
       child: Stack(
         fit: StackFit.expand,
@@ -679,7 +837,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           Positioned.fill(child: _buildStageInputLayer(c)),
 
           // Center HUD feedback badge
-          if (_gestureFeedback != null)
+          if (hudMessage != null)
             IgnorePointer(
               child: Center(
                 child: Container(
@@ -692,7 +850,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Text(
-                    _gestureFeedback!,
+                    hudMessage,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
@@ -1142,7 +1300,8 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                                                           PlayerDrawerKind
                                                               .clip ||
                                                       widget.activeDrawer ==
-                                                          PlayerDrawerKind.mpv)
+                                                          PlayerDrawerKind
+                                                              .settings)
                                                   ? Colors.white
                                                       .withValues(alpha: 0.16)
                                                   : null,
@@ -1153,7 +1312,8 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                                                     widget.activeDrawer ==
                                                         PlayerDrawerKind.clip ||
                                                     widget.activeDrawer ==
-                                                        PlayerDrawerKind.mpv)
+                                                        PlayerDrawerKind
+                                                            .settings)
                                                 ? cs.primary
                                                 : Colors.white,
                                             tooltip: '更多工具与设置',

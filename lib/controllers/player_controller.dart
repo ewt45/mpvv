@@ -639,6 +639,19 @@ class AuraPlayerController extends ChangeNotifier {
     }
   }
 
+  Future<bool> executeMpvCommand(String rawCommand) async {
+    final tokens = parseMpvCommandTokens(rawCommand);
+    if (tokens.isEmpty) return false;
+    final native = player.platform;
+    if (native is! NativePlayer) return false;
+    try {
+      await native.command(tokens);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> applyMpvPreferences() async {
     final native = player.platform;
     if (native is! NativePlayer) return;

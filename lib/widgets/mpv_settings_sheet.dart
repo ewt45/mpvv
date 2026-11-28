@@ -6,11 +6,13 @@ import '../models/media_models.dart';
 class MpvSettingsSheet extends StatefulWidget {
   final AuraPlayerController controller;
   final VoidCallback? onApplied;
+  final bool includeAppPreferences;
 
   const MpvSettingsSheet({
     super.key,
     required this.controller,
     this.onApplied,
+    this.includeAppPreferences = false,
   });
 
   @override
@@ -141,21 +143,23 @@ class _MpvSettingsSheetState extends State<MpvSettingsSheet> {
                     prefs.copyWith(filters: f.copyWith(gamma: v)),
                   ),
                 ),
-                SwitchListTile(
-                  dense: true,
-                  title: const Text('切出应用自动进入画中画 (PiP)'),
-                  value: prefs.autoPipOnBackground,
-                  onChanged: (v) => c.updatePreferences(
-                    prefs.copyWith(autoPipOnBackground: v),
+                if (widget.includeAppPreferences) ...[
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('切出应用自动进入画中画 (PiP)'),
+                    value: prefs.autoPipOnBackground,
+                    onChanged: (v) => c.updatePreferences(
+                      prefs.copyWith(autoPipOnBackground: v),
+                    ),
                   ),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  title: const Text('深色影院主题'),
-                  value: prefs.useDarkTheme,
-                  onChanged: (v) =>
-                      c.updatePreferences(prefs.copyWith(useDarkTheme: v)),
-                ),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('深色影院主题'),
+                    value: prefs.useDarkTheme,
+                    onChanged: (v) =>
+                        c.updatePreferences(prefs.copyWith(useDarkTheme: v)),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   'mpv.conf 参数透传',
@@ -200,38 +204,40 @@ class _MpvSettingsSheetState extends State<MpvSettingsSheet> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: () async {
-                    final fallbackPath = await c.openAppDataDirectory();
-                    if (fallbackPath != null && context.mounted) {
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('应用数据目录'),
-                          content: SelectableText(fallbackPath),
-                          actions: [
-                            TextButton(
-                              onPressed: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: fallbackPath),
-                                );
-                                Navigator.of(ctx).pop();
-                              },
-                              child: const Text('复制路径'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.of(ctx).pop(),
-                              child: const Text('确定'),
-                            ),
-                          ],
-                        ),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.folder_open),
-                  label: const Text('打开应用数据目录'),
-                ),
+                if (widget.includeAppPreferences) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final fallbackPath = await c.openAppDataDirectory();
+                      if (fallbackPath != null && context.mounted) {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('应用数据目录'),
+                            content: SelectableText(fallbackPath),
+                            actions: [
+                              TextButton(
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: fallbackPath),
+                                  );
+                                  Navigator.of(ctx).pop();
+                                },
+                                child: const Text('复制路径'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                child: const Text('确定'),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('打开应用数据目录'),
+                  ),
+                ],
               ],
             ),
           ),

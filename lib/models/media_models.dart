@@ -8,7 +8,320 @@ enum DanmakuMode { scroll, top, bottom }
 
 enum ClipExportFormat { mp4Copy, mp4Encode, gif, avif }
 
-enum PlayerDrawerKind { tracks, clip, queue, mpv }
+enum PlayerDrawerKind { tracks, clip, queue, settings }
+
+enum ShortcutLayer { app, mpv }
+
+enum AppShortcutAction {
+  playPause,
+  seekForward,
+  seekBackward,
+  frameStepForward,
+  frameStepBackward,
+  speedUp,
+  speedDown,
+  toggleFullscreen,
+  toggleDanmaku,
+  toggleStatsOverlay,
+  markClipA,
+  markClipB,
+  volumeUp,
+  volumeDown,
+  toggleMute,
+}
+
+class ShortcutBinding {
+  final String id;
+  final ShortcutLayer layer;
+  final String label;
+  final String keyCombo;
+  final AppShortcutAction? appAction;
+  final String mpvCommand;
+
+  const ShortcutBinding({
+    required this.id,
+    required this.layer,
+    required this.label,
+    required this.keyCombo,
+    this.appAction,
+    this.mpvCommand = '',
+  });
+
+  ShortcutBinding copyWith({
+    String? id,
+    ShortcutLayer? layer,
+    String? label,
+    String? keyCombo,
+    AppShortcutAction? appAction,
+    String? mpvCommand,
+  }) {
+    return ShortcutBinding(
+      id: id ?? this.id,
+      layer: layer ?? this.layer,
+      label: label ?? this.label,
+      keyCombo: keyCombo ?? this.keyCombo,
+      appAction: appAction ?? this.appAction,
+      mpvCommand: mpvCommand ?? this.mpvCommand,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'layer': layer.name,
+        'label': label,
+        'keyCombo': keyCombo,
+        'appAction': appAction?.name,
+        'mpvCommand': mpvCommand,
+      };
+
+  factory ShortcutBinding.fromJson(Map<String, dynamic> json) {
+    final layer = ShortcutLayer.values.firstWhere(
+      (e) => e.name == json['layer'],
+      orElse: () => ShortcutLayer.mpv,
+    );
+    final actionName = json['appAction'] as String?;
+    AppShortcutAction? action;
+    if (actionName != null) {
+      for (final candidate in AppShortcutAction.values) {
+        if (candidate.name == actionName) {
+          action = candidate;
+          break;
+        }
+      }
+    }
+    return ShortcutBinding(
+      id: json['id'] as String? ?? 'mpv_${DateTime.now().microsecondsSinceEpoch}',
+      layer: layer,
+      label: json['label'] as String? ?? '自定义 mpv 命令',
+      keyCombo: json['keyCombo'] as String? ?? '',
+      appAction: action,
+      mpvCommand: json['mpvCommand'] as String? ?? '',
+    );
+  }
+}
+
+const List<ShortcutBinding> kDefaultShortcutBindings = [
+  ShortcutBinding(
+    id: 'app.playPause',
+    layer: ShortcutLayer.app,
+    label: '播放 / 暂停',
+    keyCombo: 'Space',
+    appAction: AppShortcutAction.playPause,
+  ),
+  ShortcutBinding(
+    id: 'app.seekForward',
+    layer: ShortcutLayer.app,
+    label: '快进 +5s（短按）/ 倍速播放（长按）',
+    keyCombo: 'ArrowRight',
+    appAction: AppShortcutAction.seekForward,
+  ),
+  ShortcutBinding(
+    id: 'app.seekBackward',
+    layer: ShortcutLayer.app,
+    label: '快退 -5s',
+    keyCombo: 'ArrowLeft',
+    appAction: AppShortcutAction.seekBackward,
+  ),
+  ShortcutBinding(
+    id: 'app.frameStepForward',
+    layer: ShortcutLayer.app,
+    label: '下一帧',
+    keyCombo: 'Period',
+    appAction: AppShortcutAction.frameStepForward,
+  ),
+  ShortcutBinding(
+    id: 'app.frameStepBackward',
+    layer: ShortcutLayer.app,
+    label: '上一帧',
+    keyCombo: 'Comma',
+    appAction: AppShortcutAction.frameStepBackward,
+  ),
+  ShortcutBinding(
+    id: 'app.speedUp',
+    layer: ShortcutLayer.app,
+    label: '播放速度 +0.1x',
+    keyCombo: 'BracketRight',
+    appAction: AppShortcutAction.speedUp,
+  ),
+  ShortcutBinding(
+    id: 'app.speedDown',
+    layer: ShortcutLayer.app,
+    label: '播放速度 -0.1x',
+    keyCombo: 'BracketLeft',
+    appAction: AppShortcutAction.speedDown,
+  ),
+  ShortcutBinding(
+    id: 'app.toggleFullscreen',
+    layer: ShortcutLayer.app,
+    label: '切换全屏',
+    keyCombo: 'KeyF',
+    appAction: AppShortcutAction.toggleFullscreen,
+  ),
+  ShortcutBinding(
+    id: 'app.toggleDanmaku',
+    layer: ShortcutLayer.app,
+    label: '开关弹幕',
+    keyCombo: 'KeyD',
+    appAction: AppShortcutAction.toggleDanmaku,
+  ),
+  ShortcutBinding(
+    id: 'app.toggleStatsOverlay',
+    layer: ShortcutLayer.app,
+    label: '实时性能调试浮层',
+    keyCombo: 'KeyI',
+    appAction: AppShortcutAction.toggleStatsOverlay,
+  ),
+  ShortcutBinding(
+    id: 'app.markClipA',
+    layer: ShortcutLayer.app,
+    label: '标记裁剪起点 A',
+    keyCombo: 'KeyA',
+    appAction: AppShortcutAction.markClipA,
+  ),
+  ShortcutBinding(
+    id: 'app.markClipB',
+    layer: ShortcutLayer.app,
+    label: '标记裁剪终点 B',
+    keyCombo: 'KeyB',
+    appAction: AppShortcutAction.markClipB,
+  ),
+  ShortcutBinding(
+    id: 'app.volumeUp',
+    layer: ShortcutLayer.app,
+    label: '音量 +5%',
+    keyCombo: 'ArrowUp',
+    appAction: AppShortcutAction.volumeUp,
+  ),
+  ShortcutBinding(
+    id: 'app.volumeDown',
+    layer: ShortcutLayer.app,
+    label: '音量 -5%',
+    keyCombo: 'ArrowDown',
+    appAction: AppShortcutAction.volumeDown,
+  ),
+  ShortcutBinding(
+    id: 'app.toggleMute',
+    layer: ShortcutLayer.app,
+    label: '静音 / 取消静音',
+    keyCombo: 'KeyM',
+    appAction: AppShortcutAction.toggleMute,
+  ),
+  ShortcutBinding(
+    id: 'mpv.cycleSub',
+    layer: ShortcutLayer.mpv,
+    label: '切换字幕轨道',
+    keyCombo: 'KeyS',
+    mpvCommand: 'cycle sub',
+  ),
+  ShortcutBinding(
+    id: 'mpv.cycleAudio',
+    layer: ShortcutLayer.mpv,
+    label: '切换音频轨道',
+    keyCombo: 'Shift+KeyA',
+    mpvCommand: 'cycle audio',
+  ),
+  ShortcutBinding(
+    id: 'mpv.subDelayPlus',
+    layer: ShortcutLayer.mpv,
+    label: '字幕延迟 +0.1s',
+    keyCombo: 'Ctrl+BracketRight',
+    mpvCommand: 'add sub-delay 0.1',
+  ),
+  ShortcutBinding(
+    id: 'mpv.subDelayMinus',
+    layer: ShortcutLayer.mpv,
+    label: '字幕延迟 -0.1s',
+    keyCombo: 'Ctrl+BracketLeft',
+    mpvCommand: 'add sub-delay -0.1',
+  ),
+  ShortcutBinding(
+    id: 'mpv.screenshot',
+    layer: ShortcutLayer.mpv,
+    label: '视频截图',
+    keyCombo: 'Ctrl+KeyS',
+    mpvCommand: 'screenshot',
+  ),
+];
+
+String formatShortcutDisplay(String combo) {
+  if (combo.trim().isEmpty) return '未绑定';
+  final parts = combo.split('+');
+  final mapped = parts.map((part) {
+    if (part.startsWith('Key') && part.length == 4) {
+      return part.substring(3);
+    }
+    if (part.startsWith('Digit') && part.length == 6) {
+      return part.substring(5);
+    }
+    return switch (part) {
+      'ArrowRight' => '→',
+      'ArrowLeft' => '←',
+      'ArrowUp' => '↑',
+      'ArrowDown' => '↓',
+      'Period' => '.',
+      'Comma' => ',',
+      'BracketRight' => ']',
+      'BracketLeft' => '[',
+      'Slash' => '/',
+      'Backslash' => '\\',
+      'Minus' => '-',
+      'Equal' => '=',
+      'Semicolon' => ';',
+      'Quote' => "'",
+      'Backquote' => '`',
+      _ => part,
+    };
+  });
+  return mapped.join(' + ');
+}
+
+List<String> parseMpvCommandTokens(String raw) {
+  final tokens = <String>[];
+  final buf = StringBuffer();
+  String? quote;
+  var escaping = false;
+
+  for (var i = 0; i < raw.length; i++) {
+    final ch = raw[i];
+    if (escaping) {
+      buf.write(ch);
+      escaping = false;
+      continue;
+    }
+    if (ch == '\\') {
+      escaping = true;
+      continue;
+    }
+    if (quote != null) {
+      if (ch == quote) {
+        quote = null;
+      } else {
+        buf.write(ch);
+      }
+      continue;
+    }
+    if (ch == '"' || ch == "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch.trim().isEmpty) {
+      if (buf.isNotEmpty) {
+        tokens.add(buf.toString());
+        buf.clear();
+      }
+      continue;
+    }
+    buf.write(ch);
+  }
+
+  if (escaping) {
+    buf.write('\\');
+  }
+  if (buf.isNotEmpty) {
+    tokens.add(buf.toString());
+  }
+  return tokens;
+}
 
 class MediaItem {
   final String id;
@@ -203,6 +516,8 @@ class MpvPreferences {
   final String rawMpvConf;
   final bool useDarkTheme;
   final int seedColorValue;
+  final double longPressSpeedRate;
+  final List<ShortcutBinding> shortcuts;
 
   const MpvPreferences({
     this.hwdecMode = 'auto-safe',
@@ -212,6 +527,8 @@ class MpvPreferences {
     this.backgroundAudioEnabled = true,
     this.useDarkTheme = true,
     this.seedColorValue = 0xFFC83E4D,
+    this.longPressSpeedRate = 2.0,
+    this.shortcuts = kDefaultShortcutBindings,
     this.rawMpvConf = '''# AuraMPV Custom mpv.conf
 # 请勿覆盖 vo 参数，media_kit 依赖内嵌纹理渲染
 hwdec=auto-safe
@@ -233,6 +550,8 @@ keep-open=yes
     String? rawMpvConf,
     bool? useDarkTheme,
     int? seedColorValue,
+    double? longPressSpeedRate,
+    List<ShortcutBinding>? shortcuts,
   }) {
     return MpvPreferences(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -244,6 +563,8 @@ keep-open=yes
       rawMpvConf: rawMpvConf ?? this.rawMpvConf,
       useDarkTheme: useDarkTheme ?? this.useDarkTheme,
       seedColorValue: seedColorValue ?? this.seedColorValue,
+      longPressSpeedRate: longPressSpeedRate ?? this.longPressSpeedRate,
+      shortcuts: shortcuts ?? this.shortcuts,
     );
   }
 
@@ -259,10 +580,28 @@ keep-open=yes
         'rawMpvConf': rawMpvConf,
         'useDarkTheme': useDarkTheme,
         'seedColorValue': seedColorValue,
+        'longPressSpeedRate': longPressSpeedRate,
+        'shortcuts': shortcuts.map((e) => e.toJson()).toList(),
       };
 
   factory MpvPreferences.fromJsonString(String source) {
     final json = jsonDecode(source) as Map<String, dynamic>;
+    final rawShortcuts = json['shortcuts'];
+    List<ShortcutBinding> parsedShortcuts = kDefaultShortcutBindings;
+    if (rawShortcuts is List) {
+      final loaded = rawShortcuts
+          .whereType<Map<String, dynamic>>()
+          .map(ShortcutBinding.fromJson)
+          .toList();
+      final existingIds = loaded.map((e) => e.id).toSet();
+      final missingAppDefaults = kDefaultShortcutBindings
+          .where(
+            (d) => d.layer == ShortcutLayer.app && !existingIds.contains(d.id),
+          )
+          .toList();
+      parsedShortcuts = [...loaded, ...missingAppDefaults];
+    }
+
     return MpvPreferences(
       hwdecMode: json['hwdecMode'] as String? ?? 'auto-safe',
       aspectMode: AspectMode.values.firstWhere(
@@ -280,6 +619,10 @@ keep-open=yes
       rawMpvConf: json['rawMpvConf'] as String? ?? '',
       useDarkTheme: json['useDarkTheme'] as bool? ?? true,
       seedColorValue: (json['seedColorValue'] as num?)?.toInt() ?? 0xFFC83E4D,
+      longPressSpeedRate:
+          ((json['longPressSpeedRate'] as num?)?.toDouble() ?? 2.0)
+              .clamp(1.2, 5.0),
+      shortcuts: parsedShortcuts,
     );
   }
 }
