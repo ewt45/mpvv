@@ -97,12 +97,25 @@ class AuraPlayerController extends ChangeNotifier {
   Duration? clipStart;
   Duration? clipEnd;
   bool abLoopEnabled = false;
+  bool _wasPlayingBeforePreview = false;
+  bool isManualCropSelecting = false;
+  ClipExportFormat clipFormat = ClipExportFormat.losslessCopy;
+  ClipCropInsets clipCrop = const ClipCropInsets();
+  int? clipTargetWidth;
+  int? clipTargetHeight;
+  int clipCrf = 28;
   bool isExporting = false;
   double exportProgress = 0.0;
   String exportLog = '';
   String? lastExportedFile;
   String? customExportDir;
   bool exportNeedsFolderPick = false;
+
+  bool get isClipCropPreviewActive =>
+      abLoopEnabled &&
+      !isManualCropSelecting &&
+      clipFormat != ClipExportFormat.losslessCopy &&
+      clipCrop.hasCrop;
 
   Timer? _resumeTimer;
   Timer? _statsTimer;
@@ -547,6 +560,11 @@ class AuraPlayerController extends ChangeNotifier {
     clipStart = null;
     clipEnd = null;
     abLoopEnabled = false;
+    _wasPlayingBeforePreview = false;
+    isManualCropSelecting = false;
+    clipCrop = const ClipCropInsets();
+    clipTargetWidth = null;
+    clipTargetHeight = null;
     _lastPersistedPath = null;
     _lastPersistedPosMs = -1;
     _lastPersistedDurMs = -1;
@@ -563,6 +581,11 @@ class AuraPlayerController extends ChangeNotifier {
     clipStart = null;
     clipEnd = null;
     abLoopEnabled = false;
+    _wasPlayingBeforePreview = false;
+    isManualCropSelecting = false;
+    clipCrop = const ClipCropInsets();
+    clipTargetWidth = null;
+    clipTargetHeight = null;
     _syncStageAvailability();
 
     await player.open(Media(item.path), play: true);
@@ -1005,12 +1028,14 @@ class AuraPlayerController extends ChangeNotifier {
     clipStart = null;
     clipEnd = null;
     abLoopEnabled = false;
+    _wasPlayingBeforePreview = false;
     notifyListeners();
   }
 
   Future<void> toggleAbLoop() async {
     abLoopEnabled = !abLoopEnabled;
     if (abLoopEnabled) {
+      _wasPlayingBeforePreview = playing;
       if (clipStart != null && clipEnd != null && clipEnd! > clipStart!) {
         if (position < clipStart! || position >= clipEnd!) {
           await player.seek(clipStart!);
@@ -1019,7 +1044,74 @@ class AuraPlayerController extends ChangeNotifier {
       if (!playing) {
         await player.play();
       }
+    } else {
+      final shouldResume = _wasPlayingBeforePreview;
+      _wasPlayingBeforePreview = false;
+      if (shouldResume) {
+        if (!playing) {
+          await player.play();
+        }
+      } else {
+        if (playing) {
+          await player.pause();
+        }
+      }
     }
+    notifyListeners();
+  }
+
+  void setClipFormat(ClipExportFormat format) {
+    if (clipFormat == format) return;
+    clipFormat = format;
+    if (format == ClipExportFormat.losslessCopy) {
+      isManualCropSelecting = false;
+    }
+    notifyListeners();
+  }
+
+  void setManualCropSelecting(bool selecting) {
+    if (isManualCropSelecting == selecting) return;
+    isManualCropSelecting = selecting;
+    notifyListeners();
+  }
+
+  void setClipCrop(ClipCropInsets crop) {
+    if (clipCrop == crop) return;
+    clipCrop = crop;
+    notifyListeners();
+  }
+
+  void clearClipCrop() {
+    if (clipCrop.isEmpty) return;
+    clipCrop = const ClipCropInsets();
+    notifyListeners();
+  }
+
+  void setClipTargetWidth(int? width) {
+    final normalized = (width != null && width > 0) ? width : null;
+    if (clipTargetWidth == normalized) return;
+    clipTargetWidth = normalized;
+    notifyListeners();
+  }
+
+  void setClipTargetHeight(int? height) {
+    final normalized = (height != null && height > 0) ? height : null;
+    if (clipTargetHeight == normalized) return;
+    clipTargetHeight = normalized;
+    notifyListeners();
+  }
+
+  void clearClipTargetDimensions() {
+    if (clipTargetWidth == null && clipTargetHeight == null) return;
+    clipTargetWidth = null;
+    clipTargetHeight = null;
+    notifyListeners();
+  }
+
+  void setClipCrf(int crf) {
+    final clamped = crf.clamp(18, 42);
+    if (clipCrf == clamped) return;
+    clipCrf = clamped;
     notifyListeners();
   }
 
@@ -1088,10 +1180,6 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   Future<void> runClipExport({
-    required ClipExportFormat format,
-    required int fps,
-    required int targetWidth,
-    required int crf,
     String? overrideOutputDir,
   }) async {
     if (isExporting) return;
@@ -1120,8 +1208,9 @@ class AuraPlayerController extends ChangeNotifier {
     try {
       final baseName = p.basenameWithoutExtension(item.path);
       final ts = DateTime.now().millisecondsSinceEpoch;
-      final ext = switch (format) {
-        ClipExportFormat.mp4Copy || ClipExportFormat.mp4Encode => 'mp4',
+      final ext = switch (clipFormat) {
+        ClipExportFormat.losslessCopy => 'mkv',
+        ClipExportFormat.mp4Encode => 'mp4',
         ClipExportFormat.gif => 'gif',
         ClipExportFormat.avif => 'avif',
       };
@@ -1132,10 +1221,13 @@ class AuraPlayerController extends ChangeNotifier {
         outputPath: outputPath,
         start: clipStart!,
         end: clipEnd!,
-        format: format,
-        fps: fps,
-        targetWidth: targetWidth,
-        crf: crf,
+        format: clipFormat,
+        targetWidth: clipTargetWidth,
+        targetHeight: clipTargetHeight,
+        crop: clipCrop,
+        sourceWidth: videoParams.w,
+        sourceHeight: videoParams.h,
+        crf: clipCrf,
       );
 
       await _ffmpegService.exportClip(

@@ -66,6 +66,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   ControlPopupKind? _activePopup;
   bool _controlsMounted = false;
+  bool _controlsOffstage = false;
   bool _isRecordingShortcut = false;
   int _queueTabIndex = 0;
 
@@ -88,19 +89,34 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   @override
   void initState() {
     super.initState();
-    _controlsMounted = widget.visible;
+    _controlsMounted = widget.visible || widget.activeDrawer != null;
+    _controlsOffstage = !widget.visible;
   }
 
   @override
   void didUpdateWidget(covariant PlayerControlsOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.visible && !_controlsMounted) {
+    if (widget.visible) {
       _controlsMounted = true;
+      _controlsOffstage = false;
+    } else if (widget.activeDrawer != null && !_controlsMounted) {
+      _controlsMounted = true;
+      _controlsOffstage = true;
+    } else if (_controlsOffstage && widget.activeDrawer == null) {
+      _controlsMounted = false;
     }
-    if (oldWidget.visible && !widget.visible && _activePopup != null) {
-      setState(() {
-        _activePopup = null;
-        _anchorRect = null;
+
+    if (oldWidget.visible && !widget.visible) {
+      if (_activePopup != null) {
+        setState(() {
+          _activePopup = null;
+          _anchorRect = null;
+        });
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.visible && !_focusNode.hasFocus) {
+          _focusNode.requestFocus();
+        }
       });
     }
   }
@@ -246,7 +262,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (_isRecordingShortcut) return KeyEventResult.ignored;
+    if (widget.visible && _isRecordingShortcut) return KeyEventResult.ignored;
 
     final key = event.logicalKey;
     final c = widget.controller;
@@ -561,21 +577,35 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   Widget _buildControlsLayer(AuraPlayerController c, ColorScheme cs) {
     return Positioned.fill(
-      child: AnimatedOpacity(
-        opacity: widget.visible ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 180),
-        onEnd: () {
-          if (!widget.visible && _controlsMounted && mounted) {
-            setState(() => _controlsMounted = false);
-          }
-        },
-        child: IgnorePointer(
-          ignoring: !widget.visible,
-          child: ListenableBuilder(
-            listenable: c,
-            builder: (context, _) => LayoutBuilder(
-              builder: (context, constraints) =>
-                  _buildControlsStack(c, cs, constraints),
+      child: Offstage(
+        offstage: _controlsOffstage,
+        child: TickerMode(
+          enabled: !_controlsOffstage,
+          child: ExcludeFocus(
+            excluding: !widget.visible,
+            child: AnimatedOpacity(
+              opacity: widget.visible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 180),
+              onEnd: () {
+                if (!widget.visible && _controlsMounted && mounted) {
+                  setState(() {
+                    _controlsOffstage = true;
+                    if (widget.activeDrawer == null) {
+                      _controlsMounted = false;
+                    }
+                  });
+                }
+              },
+              child: IgnorePointer(
+                ignoring: !widget.visible,
+                child: ListenableBuilder(
+                  listenable: c,
+                  builder: (context, _) => LayoutBuilder(
+                    builder: (context, constraints) =>
+                        _buildControlsStack(c, cs, constraints),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1032,7 +1062,13 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
             Expanded(
               child: switch (kind) {
                 PlayerDrawerKind.tracks => TracksChaptersSheet(controller: c),
-                PlayerDrawerKind.clip => ClipExportSheet(controller: c),
+                PlayerDrawerKind.clip => ClipExportSheet(
+                    controller: c,
+                    onStartManualCrop: () {
+                      c.setManualCropSelecting(true);
+                      widget.onVisibilityChanged(false);
+                    },
+                  ),
                 PlayerDrawerKind.queue => QueueHistorySheet(
                     controller: c,
                     tabIndex: _queueTabIndex,

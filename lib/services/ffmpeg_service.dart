@@ -25,13 +25,85 @@ class FfmpegService {
     return '$hours:$mins:$secs.$ms';
   }
 
+  static int _alignEven(double value) {
+    final rounded = value.round();
+    final even = rounded.isOdd ? rounded - 1 : rounded;
+    return even < 2 ? 2 : even;
+  }
+
+  static (int?, int?) resolveOutputDimensions({
+    required int? targetWidth,
+    required int? targetHeight,
+    required int? sourceWidth,
+    required int? sourceHeight,
+  }) {
+    final w = (targetWidth != null && targetWidth > 0) ? targetWidth : null;
+    final h = (targetHeight != null && targetHeight > 0) ? targetHeight : null;
+    if (w == null && h == null) return (null, null);
+    if (w != null && h != null) return (w, h);
+    if (sourceWidth != null &&
+        sourceWidth > 0 &&
+        sourceHeight != null &&
+        sourceHeight > 0) {
+      if (w != null) {
+        return (w, _alignEven(w * sourceHeight / sourceWidth));
+      } else {
+        return (_alignEven(h! * sourceWidth / sourceHeight), h);
+      }
+    }
+    return (w, h);
+  }
+
+  static List<String> _buildTransformFilters(
+    ClipExportRequest req, {
+    required bool requireEven,
+  }) {
+    final filters = <String>[];
+    if (req.crop.hasCrop) {
+      final lr = req.crop.left + req.crop.right;
+      final tb = req.crop.top + req.crop.bottom;
+      final wExpr = lr > 0 ? 'iw-$lr' : 'iw';
+      final hExpr = tb > 0 ? 'ih-$tb' : 'ih';
+      if (requireEven) {
+        final alignedW = lr > 0 ? 'trunc(($wExpr)/2)*2' : 'trunc(iw/2)*2';
+        final alignedH = tb > 0 ? 'trunc(($hExpr)/2)*2' : 'trunc(ih/2)*2';
+        filters.add(
+          'crop=$alignedW:$alignedH:${req.crop.left}:${req.crop.top}',
+        );
+      } else {
+        filters.add('crop=$wExpr:$hExpr:${req.crop.left}:${req.crop.top}');
+      }
+    }
+
+    final (resolvedW, resolvedH) = resolveOutputDimensions(
+      targetWidth: req.targetWidth,
+      targetHeight: req.targetHeight,
+      sourceWidth: req.sourceWidth,
+      sourceHeight: req.sourceHeight,
+    );
+
+    if (resolvedW != null || resolvedH != null) {
+      int? outW = resolvedW;
+      int? outH = resolvedH;
+      if (requireEven) {
+        if (outW != null && outW.isOdd) outW = outW > 2 ? outW - 1 : 2;
+        if (outH != null && outH.isOdd) outH = outH > 2 ? outH - 1 : 2;
+      }
+      final wArg = outW?.toString() ?? (requireEven ? '-2' : '-1');
+      final hArg = outH?.toString() ?? (requireEven ? '-2' : '-1');
+      filters.add('scale=$wArg:$hArg:flags=lanczos');
+    }
+
+    return filters;
+  }
+
   static List<String> buildArguments(ClipExportRequest req) {
     final startStr = formatDuration(req.start);
     final durationMs = (req.end - req.start).inMilliseconds.clamp(100, 36000000);
     final durationStr = formatDuration(Duration(milliseconds: durationMs));
 
     switch (req.format) {
-      case ClipExportFormat.mp4Copy:
+      case ClipExportFormat.losslessCopy:
         return [
           '-y',
           '-ss',
@@ -47,9 +119,7 @@ class FfmpegService {
           req.outputPath,
         ];
       case ClipExportFormat.mp4Encode:
-        final scaleFilter = req.targetWidth > 0
-            ? 'scale=${req.targetWidth}:-2:flags=lanczos'
-            : 'null';
+        final filters = _buildTransformFilters(req, requireEven: true);
         return [
           '-y',
           '-ss',
@@ -58,8 +128,7 @@ class FfmpegService {
           durationStr,
           '-i',
           req.inputPath,
-          '-vf',
-          scaleFilter,
+          if (filters.isNotEmpty) ...['-vf', filters.join(',')],
           '-c:v',
           'libx264',
           '-preset',
@@ -73,9 +142,10 @@ class FfmpegService {
           req.outputPath,
         ];
       case ClipExportFormat.gif:
-        final width = req.targetWidth > 0 ? req.targetWidth : 480;
+        final filters = _buildTransformFilters(req, requireEven: false);
+        final prefix = filters.isNotEmpty ? '${filters.join(',')},' : '';
         final filterGraph =
-            'fps=${req.fps},scale=$width:-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5';
+            '${prefix}split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5';
         return [
           '-y',
           '-ss',
@@ -91,8 +161,7 @@ class FfmpegService {
           req.outputPath,
         ];
       case ClipExportFormat.avif:
-        final width = req.targetWidth > 0 ? req.targetWidth : 640;
-        final avifFilter = 'fps=${req.fps},scale=$width:-2:flags=lanczos';
+        final filters = _buildTransformFilters(req, requireEven: true);
         return [
           '-y',
           '-ss',
@@ -101,8 +170,7 @@ class FfmpegService {
           durationStr,
           '-i',
           req.inputPath,
-          '-vf',
-          avifFilter,
+          if (filters.isNotEmpty) ...['-vf', filters.join(',')],
           '-c:v',
           'libsvtav1',
           '-crf',

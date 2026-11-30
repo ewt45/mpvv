@@ -56,37 +56,39 @@ class _MpvSettingsSheetState extends State<MpvSettingsSheet> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
+                DropdownMenu<String>(
                   key: ValueKey(prefs.hwdecMode),
-                  initialValue: prefs.hwdecMode,
-                  decoration: const InputDecoration(
-                    labelText: '硬件解码 (hwdec)',
+                  initialSelection: prefs.hwdecMode,
+                  expandedInsets: EdgeInsets.zero,
+                  selectOnly: true,
+                  label: const Text('硬件解码 (hwdec)'),
+                  inputDecorationTheme: const InputDecorationTheme(
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
-                  items: const [
-                    DropdownMenuItem(
+                  dropdownMenuEntries: const [
+                    DropdownMenuEntry(
                       value: 'auto-safe',
-                      child: Text('auto-safe (推荐自动安全硬件解码)'),
+                      label: 'auto-safe (推荐自动安全硬件解码)',
                     ),
-                    DropdownMenuItem(
+                    DropdownMenuEntry(
                       value: 'vaapi',
-                      child: Text('vaapi (Linux Intel/AMD)'),
+                      label: 'vaapi (Linux Intel/AMD)',
                     ),
-                    DropdownMenuItem(
+                    DropdownMenuEntry(
                       value: 'nvdec',
-                      child: Text('nvdec (Linux NVIDIA)'),
+                      label: 'nvdec (Linux NVIDIA)',
                     ),
-                    DropdownMenuItem(
+                    DropdownMenuEntry(
                       value: 'mediacodec',
-                      child: Text('mediacodec (Android 硬解)'),
+                      label: 'mediacodec (Android 硬解)',
                     ),
-                    DropdownMenuItem(
+                    DropdownMenuEntry(
                       value: 'no',
-                      child: Text('no (强制软件解码)'),
+                      label: 'no (强制软件解码)',
                     ),
                   ],
-                  onChanged: (val) {
+                  onSelected: (val) {
                     if (val != null) {
                       c.updatePreferences(prefs.copyWith(hwdecMode: val));
                     }

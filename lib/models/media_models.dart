@@ -6,7 +6,7 @@ enum AspectMode { fit, fill, ratio16x9, ratio21x9, ratio4x3 }
 
 enum DanmakuMode { scroll, top, bottom }
 
-enum ClipExportFormat { mp4Copy, mp4Encode, gif, avif }
+enum ClipExportFormat { losslessCopy, mp4Encode, gif, avif }
 
 enum PlayerDrawerKind { tracks, clip, queue, settings }
 
@@ -627,14 +627,65 @@ keep-open=yes
   }
 }
 
+class ClipCropInsets {
+  final int top;
+  final int bottom;
+  final int left;
+  final int right;
+
+  const ClipCropInsets({
+    this.top = 0,
+    this.bottom = 0,
+    this.left = 0,
+    this.right = 0,
+  });
+
+  bool get isEmpty => top <= 0 && bottom <= 0 && left <= 0 && right <= 0;
+  bool get hasCrop => !isEmpty;
+
+  ClipCropInsets copyWith({
+    int? top,
+    int? bottom,
+    int? left,
+    int? right,
+  }) {
+    final safeTop = top ?? this.top;
+    final safeBottom = bottom ?? this.bottom;
+    final safeLeft = left ?? this.left;
+    final safeRight = right ?? this.right;
+    return ClipCropInsets(
+      top: safeTop < 0 ? 0 : safeTop,
+      bottom: safeBottom < 0 ? 0 : safeBottom,
+      left: safeLeft < 0 ? 0 : safeLeft,
+      right: safeRight < 0 ? 0 : safeRight,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ClipCropInsets &&
+        other.top == top &&
+        other.bottom == bottom &&
+        other.left == left &&
+        other.right == right;
+  }
+
+  @override
+  int get hashCode => Object.hash(top, bottom, left, right);
+}
+
 class ClipExportRequest {
   final String inputPath;
   final String outputPath;
   final Duration start;
   final Duration end;
   final ClipExportFormat format;
-  final int fps;
-  final int targetWidth;
+  final int? targetWidth;
+  final int? targetHeight;
+  final ClipCropInsets crop;
+  final int? sourceWidth;
+  final int? sourceHeight;
   final int crf;
 
   const ClipExportRequest({
@@ -643,8 +694,11 @@ class ClipExportRequest {
     required this.start,
     required this.end,
     required this.format,
-    this.fps = 15,
-    this.targetWidth = 720,
+    this.targetWidth,
+    this.targetHeight,
+    this.crop = const ClipCropInsets(),
+    this.sourceWidth,
+    this.sourceHeight,
     this.crf = 28,
   });
 }

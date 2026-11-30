@@ -8,6 +8,7 @@ import '../models/media_models.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../widgets/performance_stats_overlay.dart';
 import '../widgets/player_controls_overlay.dart';
+import '../widgets/video_crop_overlay.dart';
 
 class HomeScreen extends StatefulWidget {
   final AuraPlayerController controller;
@@ -23,6 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _controlsVisible = false;
   PlayerDrawerKind? _activeDrawer;
   bool _isDraggingFiles = false;
+  final GlobalKey _videoStageKey = GlobalKey();
 
   Future<void> _toggleFullscreen() async {
     setState(() => _isFullscreen = !_isFullscreen);
@@ -235,13 +237,92 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Center(
-            child: RepaintBoundary(
-              child: Video(
-                controller: c.videoController,
-                controls: NoVideoControls,
-              ),
-            ),
+          ListenableBuilder(
+            listenable: c,
+            builder: (context, _) {
+              final videoWidget = RepaintBoundary(
+                key: _videoStageKey,
+                child: Video(
+                  controller: c.videoController,
+                  controls: NoVideoControls,
+                ),
+              );
+              final srcW = c.videoParams.w;
+              final srcH = c.videoParams.h;
+              final cropActive = c.isClipCropPreviewActive;
+              if (!cropActive ||
+                  srcW == null ||
+                  srcW <= 0 ||
+                  srcH == null ||
+                  srcH <= 0) {
+                return SizedBox.expand(child: videoWidget);
+              }
+
+              final maxLeft = srcW > 16 ? srcW - 16 : 0;
+              final left = c.clipCrop.left.clamp(0, maxLeft).toInt();
+              final maxRight = (srcW - left) > 16 ? (srcW - left - 16) : 0;
+              final right = c.clipCrop.right.clamp(0, maxRight).toInt();
+
+              final maxTop = srcH > 16 ? srcH - 16 : 0;
+              final top = c.clipCrop.top.clamp(0, maxTop).toInt();
+              final maxBottom = (srcH - top) > 16 ? (srcH - top - 16) : 0;
+              final bottom = c.clipCrop.bottom.clamp(0, maxBottom).toInt();
+
+              final cropW = (srcW - left - right).toDouble();
+              final cropH = (srcH - top - bottom).toDouble();
+
+              return SizedBox.expand(
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  alignment: Alignment.center,
+                  child: SizedBox(
+                    width: cropW,
+                    height: cropH,
+                    child: ClipRect(
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned(
+                            left: -left.toDouble(),
+                            top: -top.toDouble(),
+                            width: srcW.toDouble(),
+                            height: srcH.toDouble(),
+                            child: videoWidget,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          ListenableBuilder(
+            listenable: c,
+            builder: (context, _) {
+              final srcW = c.videoParams.w;
+              final srcH = c.videoParams.h;
+              final showMask = !c.isManualCropSelecting &&
+                  !c.abLoopEnabled &&
+                  c.clipFormat != ClipExportFormat.losslessCopy &&
+                  _activeDrawer == PlayerDrawerKind.clip &&
+                  c.clipCrop.hasCrop &&
+                  srcW != null &&
+                  srcW > 0 &&
+                  srcH != null &&
+                  srcH > 0;
+              if (!showMask) return const SizedBox.shrink();
+              return Positioned.fill(
+                child: VideoCropOverlay(
+                  sourceWidth: srcW,
+                  sourceHeight: srcH,
+                  crop: c.clipCrop,
+                  interactive: false,
+                  onCropChanged: c.setClipCrop,
+                  onFinishSelection: () {},
+                ),
+              );
+            },
           ),
           ListenableBuilder(
             listenable: c,
@@ -287,6 +368,35 @@ class _HomeScreenState extends State<HomeScreen> {
               }),
               onCloseDrawer: () => setState(() => _activeDrawer = null),
             ),
+          ),
+          ListenableBuilder(
+            listenable: c,
+            builder: (context, _) {
+              final srcW = c.videoParams.w;
+              final srcH = c.videoParams.h;
+              final active = c.isManualCropSelecting &&
+                  c.clipFormat != ClipExportFormat.losslessCopy &&
+                  srcW != null &&
+                  srcW > 0 &&
+                  srcH != null &&
+                  srcH > 0;
+              if (!active) return const SizedBox.shrink();
+              return Positioned.fill(
+                child: VideoCropOverlay(
+                  sourceWidth: srcW,
+                  sourceHeight: srcH,
+                  crop: c.clipCrop,
+                  interactive: true,
+                  onCropChanged: c.setClipCrop,
+                  onFinishSelection: () {
+                    c.setManualCropSelecting(false);
+                    if (mounted) {
+                      setState(() => _controlsVisible = true);
+                    }
+                  },
+                ),
+              );
+            },
           ),
           PerformanceStatsOverlay(
             visibleListenable: c.statsOverlayVisible,
