@@ -671,7 +671,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                     Positioned(
                       top: 0,
                       right: 0,
-                      bottom: 4,
+                      bottom: 0,
                       width: drawerWidth,
                       child: _wrapControlBarrier(
                         onTap: _closePopup,
@@ -1037,7 +1037,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(16, 10 + widget.topContentInset, 8, 10),
+              padding: EdgeInsets.fromLTRB(16, 10 + widget.topContentInset, 8,10),
               child: Row(
                 children: [
                   Icon(icon, size: 20, color: cs.primary),

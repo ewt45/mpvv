@@ -33,7 +33,7 @@ dependencies:
   http: ^1.6.0
   xml: ^7.1.0
 
-  # Cross-platform FFmpeg clip trimming & GIF/AVIF transcoding (Android)
+  # Cross-platform FFmpeg clip trimming & GIF/AVIF transcoding (Linux x64 & Android)
   ffmpeg_kit_flutter_new: ^5.0.0
 
   # Android background audio service & Picture-in-Picture

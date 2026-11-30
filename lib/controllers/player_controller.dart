@@ -103,6 +103,8 @@ class AuraPlayerController extends ChangeNotifier {
   ClipCropInsets clipCrop = const ClipCropInsets();
   int? clipTargetWidth;
   int? clipTargetHeight;
+  bool clipAspectLinked = true;
+  bool _hasCustomClipDimensions = false;
   int clipCrf = 28;
   bool isExporting = false;
   double exportProgress = 0.0;
@@ -162,6 +164,7 @@ class AuraPlayerController extends ChangeNotifier {
 
   Future<void> initialize() async {
     preferences = await _storage.loadPreferences();
+    clipFormat = preferences.clipFormat;
     themeConfigNotifier.value = (
       preferences.seedColorValue,
       preferences.useDarkTheme,
@@ -221,6 +224,14 @@ class AuraPlayerController extends ChangeNotifier {
 
     _subs.add(player.stream.videoParams.listen((v) {
       videoParams = v;
+      if (!_hasCustomClipDimensions &&
+          v.w != null &&
+          v.w! > 0 &&
+          v.h != null &&
+          v.h! > 0) {
+        clipTargetWidth = v.w;
+        clipTargetHeight = v.h;
+      }
       notifyListeners();
     }));
 
@@ -563,6 +574,7 @@ class AuraPlayerController extends ChangeNotifier {
     _wasPlayingBeforePreview = false;
     isManualCropSelecting = false;
     clipCrop = const ClipCropInsets();
+    _hasCustomClipDimensions = false;
     clipTargetWidth = null;
     clipTargetHeight = null;
     _lastPersistedPath = null;
@@ -584,8 +596,12 @@ class AuraPlayerController extends ChangeNotifier {
     _wasPlayingBeforePreview = false;
     isManualCropSelecting = false;
     clipCrop = const ClipCropInsets();
+    _hasCustomClipDimensions = false;
     clipTargetWidth = null;
     clipTargetHeight = null;
+    videoParams = const VideoParams();
+    tracks = const Tracks();
+    currentTrack = const Track();
     _syncStageAvailability();
 
     await player.open(Media(item.path), play: true);
@@ -1066,12 +1082,21 @@ class AuraPlayerController extends ChangeNotifier {
     if (format == ClipExportFormat.losslessCopy) {
       isManualCropSelecting = false;
     }
+    final nextPrefs = preferences.copyWith(clipFormat: format);
+    preferences = nextPrefs;
+    unawaited(_storage.savePreferences(nextPrefs));
     notifyListeners();
   }
 
   void setManualCropSelecting(bool selecting) {
     if (isManualCropSelecting == selecting) return;
     isManualCropSelecting = selecting;
+    notifyListeners();
+  }
+
+  void setClipAspectLinked(bool linked) {
+    if (clipAspectLinked == linked) return;
+    clipAspectLinked = linked;
     notifyListeners();
   }
 
@@ -1089,6 +1114,7 @@ class AuraPlayerController extends ChangeNotifier {
 
   void setClipTargetWidth(int? width) {
     final normalized = (width != null && width > 0) ? width : null;
+    _hasCustomClipDimensions = true;
     if (clipTargetWidth == normalized) return;
     clipTargetWidth = normalized;
     notifyListeners();
@@ -1096,15 +1122,31 @@ class AuraPlayerController extends ChangeNotifier {
 
   void setClipTargetHeight(int? height) {
     final normalized = (height != null && height > 0) ? height : null;
+    _hasCustomClipDimensions = true;
     if (clipTargetHeight == normalized) return;
     clipTargetHeight = normalized;
     notifyListeners();
   }
 
+  void setClipTargetDimensions(int? width, int? height) {
+    final normW = (width != null && width > 0) ? width : null;
+    final normH = (height != null && height > 0) ? height : null;
+    _hasCustomClipDimensions = true;
+    if (clipTargetWidth == normW && clipTargetHeight == normH) return;
+    clipTargetWidth = normW;
+    clipTargetHeight = normH;
+    notifyListeners();
+  }
+
   void clearClipTargetDimensions() {
-    if (clipTargetWidth == null && clipTargetHeight == null) return;
-    clipTargetWidth = null;
-    clipTargetHeight = null;
+    _hasCustomClipDimensions = false;
+    final srcW = videoParams.w;
+    final srcH = videoParams.h;
+    final resetW = (srcW != null && srcW > 0) ? srcW : null;
+    final resetH = (srcH != null && srcH > 0) ? srcH : null;
+    if (clipTargetWidth == resetW && clipTargetHeight == resetH) return;
+    clipTargetWidth = resetW;
+    clipTargetHeight = resetH;
     notifyListeners();
   }
 
@@ -1187,6 +1229,21 @@ class AuraPlayerController extends ChangeNotifier {
     if (item == null || clipStart == null || clipEnd == null) return;
     if (clipEnd! <= clipStart!) return;
 
+    final srcW = videoParams.w;
+    final srcH = videoParams.h;
+    if (srcW == null || srcW <= 0 ||  srcH == null || srcH <= 0) {
+      exportLog = '无法获取有效的视频画面尺寸，无法导出';
+      notifyListeners();
+      return;
+    }
+    if (clipFormat != ClipExportFormat.losslessCopy &&
+        (srcW - clipCrop.left - clipCrop.right <= 0 ||
+            srcH - clipCrop.top - clipCrop.bottom <= 0)) {
+      exportLog = '裁剪后画面尺寸无效，请调整裁剪边距';
+      notifyListeners();
+      return;
+    }
+
     exportNeedsFolderPick = false;
     final targetDirPath = overrideOutputDir ?? customExportDir ?? p.dirname(item.path);
     final exportDir = Directory(targetDirPath);
@@ -1216,17 +1273,24 @@ class AuraPlayerController extends ChangeNotifier {
       };
       final outputPath = p.join(exportDir.path, '${baseName}_clip_$ts.$ext');
 
+      final targetW = (clipTargetWidth != null && clipTargetWidth! > 0)
+          ? clipTargetWidth!
+          : srcW;
+      final targetH = (clipTargetHeight != null && clipTargetHeight! > 0)
+          ? clipTargetHeight!
+          : srcH;
+
       final req = ClipExportRequest(
         inputPath: item.path,
         outputPath: outputPath,
         start: clipStart!,
         end: clipEnd!,
         format: clipFormat,
-        targetWidth: clipTargetWidth,
-        targetHeight: clipTargetHeight,
+        targetWidth: targetW,
+        targetHeight: targetH,
         crop: clipCrop,
-        sourceWidth: videoParams.w,
-        sourceHeight: videoParams.h,
+        sourceWidth: srcW,
+        sourceHeight: srcH,
         crf: clipCrf,
       );
 

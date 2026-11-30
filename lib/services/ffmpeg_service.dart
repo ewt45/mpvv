@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
@@ -13,7 +12,6 @@ class ExportCancelledException implements Exception {
 }
 
 class FfmpegService {
-  Process? _activeLinuxProcess;
   int? _activeSessionId;
   bool _cancelRequested = false;
 
@@ -25,40 +23,14 @@ class FfmpegService {
     return '$hours:$mins:$secs.$ms';
   }
 
-  static int _alignEven(double value) {
-    final rounded = value.round();
-    final even = rounded.isOdd ? rounded - 1 : rounded;
-    return even < 2 ? 2 : even;
-  }
-
-  static (int?, int?) resolveOutputDimensions({
-    required int? targetWidth,
-    required int? targetHeight,
-    required int? sourceWidth,
-    required int? sourceHeight,
-  }) {
-    final w = (targetWidth != null && targetWidth > 0) ? targetWidth : null;
-    final h = (targetHeight != null && targetHeight > 0) ? targetHeight : null;
-    if (w == null && h == null) return (null, null);
-    if (w != null && h != null) return (w, h);
-    if (sourceWidth != null &&
-        sourceWidth > 0 &&
-        sourceHeight != null &&
-        sourceHeight > 0) {
-      if (w != null) {
-        return (w, _alignEven(w * sourceHeight / sourceWidth));
-      } else {
-        return (_alignEven(h! * sourceWidth / sourceHeight), h);
-      }
-    }
-    return (w, h);
-  }
-
   static List<String> _buildTransformFilters(
     ClipExportRequest req, {
     required bool requireEven,
   }) {
     final filters = <String>[];
+    var baseW = req.sourceWidth > 0 ? req.sourceWidth : 2;
+    var baseH = req.sourceHeight > 0 ? req.sourceHeight : 2;
+
     if (req.crop.hasCrop) {
       final lr = req.crop.left + req.crop.right;
       final tb = req.crop.top + req.crop.bottom;
@@ -67,31 +39,27 @@ class FfmpegService {
       if (requireEven) {
         final alignedW = lr > 0 ? 'trunc(($wExpr)/2)*2' : 'trunc(iw/2)*2';
         final alignedH = tb > 0 ? 'trunc(($hExpr)/2)*2' : 'trunc(ih/2)*2';
-        filters.add(
-          'crop=$alignedW:$alignedH:${req.crop.left}:${req.crop.top}',
-        );
+        filters.add('crop=$alignedW:$alignedH:${req.crop.left}:${req.crop.top}');
       } else {
         filters.add('crop=$wExpr:$hExpr:${req.crop.left}:${req.crop.top}');
       }
+      baseW = (baseW - lr).clamp(1, baseW).toInt();
+      baseH = (baseH - tb).clamp(1, baseH).toInt();
+      if (requireEven) {
+        if (baseW.isOdd) baseW = baseW > 2 ? baseW - 1 : 2;
+        if (baseH.isOdd) baseH = baseH > 2 ? baseH - 1 : 2;
+      }
     }
 
-    final (resolvedW, resolvedH) = resolveOutputDimensions(
-      targetWidth: req.targetWidth,
-      targetHeight: req.targetHeight,
-      sourceWidth: req.sourceWidth,
-      sourceHeight: req.sourceHeight,
-    );
+    var outW = req.targetWidth > 0 ? req.targetWidth : baseW;
+    var outH = req.targetHeight > 0 ? req.targetHeight : baseH;
+    if (requireEven) {
+      if (outW.isOdd) outW = outW > 2 ? outW - 1 : 2;
+      if (outH.isOdd) outH = outH > 2 ? outH - 1 : 2;
+    }
 
-    if (resolvedW != null || resolvedH != null) {
-      int? outW = resolvedW;
-      int? outH = resolvedH;
-      if (requireEven) {
-        if (outW != null && outW.isOdd) outW = outW > 2 ? outW - 1 : 2;
-        if (outH != null && outH.isOdd) outH = outH > 2 ? outH - 1 : 2;
-      }
-      final wArg = outW?.toString() ?? (requireEven ? '-2' : '-1');
-      final hArg = outH?.toString() ?? (requireEven ? '-2' : '-1');
-      filters.add('scale=$wArg:$hArg:flags=lanczos');
+    if (outW != baseW || outH != baseH) {
+      filters.add('scale=$outW:$outH:flags=lanczos');
     }
 
     return filters;
@@ -119,7 +87,7 @@ class FfmpegService {
           req.outputPath,
         ];
       case ClipExportFormat.mp4Encode:
-        final filters = _buildTransformFilters(req, requireEven: true);
+        final filters = _buildTransformFilters(req, requireEven: false);
         return [
           '-y',
           '-ss',
@@ -161,7 +129,7 @@ class FfmpegService {
           req.outputPath,
         ];
       case ClipExportFormat.avif:
-        final filters = _buildTransformFilters(req, requireEven: true);
+        final filters = _buildTransformFilters(req, requireEven: false);
         return [
           '-y',
           '-ss',
@@ -196,17 +164,11 @@ class FfmpegService {
 
   Future<void> cancelExport() async {
     _cancelRequested = true;
-    final linuxProc = _activeLinuxProcess;
-    if (linuxProc != null) {
-      linuxProc.kill(ProcessSignal.sigterm);
-    }
     final sessionId = _activeSessionId;
-    if (Platform.isAndroid) {
-      if (sessionId != null) {
-        await FFmpegKit.cancel(sessionId);
-      } else {
-        await FFmpegKit.cancel();
-      }
+    if (sessionId != null) {
+      await FFmpegKit.cancel(sessionId);
+    } else {
+      stderr.writeln("没有 sessionId, 无法停止 ffmpeg");
     }
   }
 
@@ -226,98 +188,65 @@ class FfmpegService {
     final totalMs = (req.end - req.start).inMilliseconds.clamp(100, 36000000);
     final args = buildArguments(req);
     _cancelRequested = false;
-    _activeLinuxProcess = null;
     _activeSessionId = null;
 
-    if (Platform.isLinux) {
-      final check = await Process.run('which', ['ffmpeg']);
-      if (check.exitCode != 0) {
-        throw Exception('未检测到系统 ffmpeg，请先执行 sudo apt install ffmpeg');
-      }
+    final completer = Completer<void>();
 
-      final process = await Process.start('ffmpeg', args);
-      _activeLinuxProcess = process;
-      final stderrLines = <String>[];
-
-      process.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) {
-        stderrLines.add(line);
-        final progress = _parseTimeProgress(line, totalMs);
-        onProgress(progress ?? -1, line);
-      });
-
-      try {
-        final exitCode = await process.exitCode;
-        if (_cancelRequested) {
+    final session = await FFmpegKit.executeWithArgumentsAsync(
+      args,
+      (completedSession) async {
+        final rc = await completedSession.getReturnCode();
+        _activeSessionId = null;
+        if (_cancelRequested || ReturnCode.isCancel(rc)) {
           await _deletePartialOutput(req.outputPath);
-          throw const ExportCancelledException();
+          if (!completer.isCompleted) {
+            completer.completeError(const ExportCancelledException());
+          }
+          return;
         }
-        if (exitCode != 0) {
-          throw Exception(
-            'FFmpeg 导出失败 (exit $exitCode): ${stderrLines.take(5).join('\n')}',
-          );
+        if (ReturnCode.isSuccess(rc)) {
+          onProgress(1.0, '导出完成: ${req.outputPath}');
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        } else {
+          final failLogs = await completedSession.getFailStackTrace();
+          final String? rawLogs =
+              (failLogs == null || failLogs.isEmpty)
+                  ? await completedSession.getLogsAsString()
+                  : failLogs;
+          final errorDetail =
+              (rawLogs != null && rawLogs.isNotEmpty)
+                  ? rawLogs
+                  : '${rc?.getValue()}';
+          if (!completer.isCompleted) {
+            completer.completeError(
+              Exception('FFmpegKit 导出失败: $errorDetail'),
+            );
+          }
         }
-        onProgress(1.0, '导出完成: ${req.outputPath}');
-      } finally {
-        _activeLinuxProcess = null;
-      }
-      return;
-    }
+      },
+      (log) {
+        final msg = log.getMessage();
+        final progress = _parseTimeProgress(msg, totalMs);
+        onProgress(progress ?? -1, msg);
+      },
+      (statistics) {
+        final timeMs = statistics.getTime();
+        if (timeMs > 0) {
+          onProgress((timeMs / totalMs).clamp(0.0, 0.99), '编码中...');
+        }
+      },
+    );
 
-    if (Platform.isAndroid) {
-      final completer = Completer<void>();
-      final commandStr = args
-          .map((a) => a.contains(' ') || a.contains(';') ? '"$a"' : a)
-          .join(' ');
-
-      final session = await FFmpegKit.executeAsync(
-        commandStr,
-        (completedSession) async {
-          final rc = await completedSession.getReturnCode();
-          _activeSessionId = null;
-          if (_cancelRequested || ReturnCode.isCancel(rc)) {
-            await _deletePartialOutput(req.outputPath);
-            if (!completer.isCompleted) {
-              completer.completeError(const ExportCancelledException());
-            }
-            return;
-          }
-          if (ReturnCode.isSuccess(rc)) {
-            onProgress(1.0, '导出完成: ${req.outputPath}');
-            if (!completer.isCompleted) {
-              completer.complete();
-            }
-          } else {
-            final failLogs = await completedSession.getFailStackTrace();
-            if (!completer.isCompleted) {
-              completer.completeError(
-                Exception('FFmpegKit 导出失败: ${failLogs ?? rc?.getValue()}'),
-              );
-            }
-          }
-        },
-        (log) {
-          final msg = log.getMessage();
-          final progress = _parseTimeProgress(msg, totalMs);
-          onProgress(progress ?? -1, msg);
-        },
-        (statistics) {
-          final timeMs = statistics.getTime();
-          if (timeMs > 0) {
-            onProgress((timeMs / totalMs).clamp(0.0, 0.99), '编码中...');
-          }
-        },
-      );
+    if (!completer.isCompleted) {
       _activeSessionId = session.getSessionId();
       if (_cancelRequested && _activeSessionId != null) {
         await FFmpegKit.cancel(_activeSessionId);
       }
-      return completer.future;
     }
 
-    throw UnsupportedError('仅支持 Linux x64 与 Android 平台导出');
+    return completer.future;
   }
 
   double? _parseTimeProgress(String line, int totalMs) {

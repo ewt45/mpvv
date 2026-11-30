@@ -41,7 +41,7 @@
 ### 环境要求
 
 - **Dart SDK**: `>=3.11.0 <4.0.0`（对应 **Flutter 3.41+**）
-- Linux x64 需提前安装 GTK3、libmpv 与 FFmpeg 运行时依赖（桌面端片段剪辑调用系统 `ffmpeg`）。
+- Linux x64 需提前安装 GTK3 与 libmpv 运行时依赖（片段剪辑与转码统一内置于 `ffmpeg_kit_flutter_new`）。
 
 ### 1. 初始化依赖
 
@@ -56,7 +56,7 @@ flutter pub get
 
 ```bash
 # Ubuntu / Debian 运行与构建依赖示例
-sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv ffmpeg
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv
 
 # 首次拉取源码若缺少平台模板可先补全
 flutter create --platforms=linux .
@@ -94,7 +94,7 @@ flutter build apk --release --split-per-abi
 | [media_kit_video](https://pub.dev/packages/media_kit_video) | `^2.0.1`（含 `fix-linux-egl` 覆写） | 视频纹理渲染输出桥接 | MIT |
 | [media_kit_libs_video](https://pub.dev/packages/media_kit_libs_video) | `^1.0.7` | 桌面端 `libmpv` / `FFmpeg` 原生二进制包 | MIT（封装）/ LGPL-2.1+ & LGPL-3.0（二进制） |
 | [media_kit_libs_android_video](https://pub.dev/packages/media_kit_libs_android_video) | `^1.3.8` | Android 端 `libmpv` / `FFmpeg` 原生二进制包 | MIT（封装）/ LGPL-2.1+ & LGPL-3.0（二进制） |
-| [ffmpeg_kit_flutter_new](https://pub.dev/packages/ffmpeg_kit_flutter_new) | `^5.0.0` | Android 端片段裁剪、转码与 GIF/AVIF 导出（Full GPL 变体） | LGPL-3.0 & GPL-3.0 |
+| [ffmpeg_kit_flutter_new](https://pub.dev/packages/ffmpeg_kit_flutter_new) | `^5.0.0` | Linux x64 与 Android 端片段裁剪、转码与 GIF/AVIF 导出（Full GPL 变体） | LGPL-3.0 & GPL-3.0 |
 | [file_picker](https://pub.dev/packages/file_picker) | `^13.4.1` | 文件与目录选择器 | MIT |
 | [desktop_drop](https://pub.dev/packages/desktop_drop) | `^0.7.1` | 桌面端文件/文件夹拖拽接收 | Apache-2.0 |
 | [path](https://pub.dev/packages/path) | `^1.9.1` | 跨平台路径拼接与解析 | BSD-3-Clause |

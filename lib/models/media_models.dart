@@ -518,6 +518,7 @@ class MpvPreferences {
   final int seedColorValue;
   final double longPressSpeedRate;
   final List<ShortcutBinding> shortcuts;
+  final ClipExportFormat clipFormat;
 
   const MpvPreferences({
     this.hwdecMode = 'auto-safe',
@@ -529,6 +530,7 @@ class MpvPreferences {
     this.seedColorValue = 0xFFC83E4D,
     this.longPressSpeedRate = 2.0,
     this.shortcuts = kDefaultShortcutBindings,
+    this.clipFormat = ClipExportFormat.losslessCopy,
     this.rawMpvConf = '''# AuraMPV Custom mpv.conf
 # 请勿覆盖 vo 参数，media_kit 依赖内嵌纹理渲染
 hwdec=auto-safe
@@ -552,6 +554,7 @@ keep-open=yes
     int? seedColorValue,
     double? longPressSpeedRate,
     List<ShortcutBinding>? shortcuts,
+    ClipExportFormat? clipFormat,
   }) {
     return MpvPreferences(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -565,6 +568,7 @@ keep-open=yes
       seedColorValue: seedColorValue ?? this.seedColorValue,
       longPressSpeedRate: longPressSpeedRate ?? this.longPressSpeedRate,
       shortcuts: shortcuts ?? this.shortcuts,
+      clipFormat: clipFormat ?? this.clipFormat,
     );
   }
 
@@ -582,6 +586,7 @@ keep-open=yes
         'seedColorValue': seedColorValue,
         'longPressSpeedRate': longPressSpeedRate,
         'shortcuts': shortcuts.map((e) => e.toJson()).toList(),
+        'clipFormat': clipFormat.name,
       };
 
   factory MpvPreferences.fromJsonString(String source) {
@@ -623,6 +628,14 @@ keep-open=yes
           ((json['longPressSpeedRate'] as num?)?.toDouble() ?? 2.0)
               .clamp(1.2, 5.0),
       shortcuts: parsedShortcuts,
+      clipFormat: () {
+        final rawFormat = json['clipFormat'] as String?;
+        if (rawFormat == 'mp4Copy') return ClipExportFormat.losslessCopy;
+        return ClipExportFormat.values.firstWhere(
+          (e) => e.name == rawFormat,
+          orElse: () => ClipExportFormat.losslessCopy,
+        );
+      }(),
     );
   }
 }
@@ -681,11 +694,11 @@ class ClipExportRequest {
   final Duration start;
   final Duration end;
   final ClipExportFormat format;
-  final int? targetWidth;
-  final int? targetHeight;
+  final int targetWidth;
+  final int targetHeight;
   final ClipCropInsets crop;
-  final int? sourceWidth;
-  final int? sourceHeight;
+  final int sourceWidth;
+  final int sourceHeight;
   final int crf;
 
   const ClipExportRequest({
@@ -694,11 +707,11 @@ class ClipExportRequest {
     required this.start,
     required this.end,
     required this.format,
-    this.targetWidth,
-    this.targetHeight,
+    required this.targetWidth,
+    required this.targetHeight,
     this.crop = const ClipCropInsets(),
-    this.sourceWidth,
-    this.sourceHeight,
+    required this.sourceWidth,
+    required this.sourceHeight,
     this.crf = 28,
   });
 }
