@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:aurampv_ffmpeg/aurampv_ffmpeg.dart';
 import '../models/media_models.dart';
 
 class ExportCancelledException implements Exception {
@@ -12,8 +10,7 @@ class ExportCancelledException implements Exception {
 }
 
 class FfmpegService {
-  int? _activeSessionId;
-  bool _cancelRequested = false;
+  final AurampvFfmpeg _ffi = AurampvFfmpeg();
 
   static String formatDuration(Duration d) {
     final hours = d.inHours.toString().padLeft(2, '0');
@@ -98,11 +95,13 @@ class FfmpegService {
           req.inputPath,
           if (filters.isNotEmpty) ...['-vf', filters.join(',')],
           '-c:v',
-          'libx264',
+          'libsvtav1',
           '-preset',
-          'medium',
+          '6',
           '-crf',
           req.crf.toString(),
+          '-pix_fmt',
+          'yuv420p',
           '-c:a',
           'aac',
           '-b:a',
@@ -162,101 +161,44 @@ class FfmpegService {
     return 'ffmpeg $args';
   }
 
-  Future<void> cancelExport() async {
-    _cancelRequested = true;
-    final sessionId = _activeSessionId;
-    if (sessionId != null) {
-      await FFmpegKit.cancel(sessionId);
-    } else {
-      stderr.writeln("没有 sessionId, 无法停止 ffmpeg");
-    }
+  static int _mapFormatCode(ClipExportFormat format) {
+    return switch (format) {
+      ClipExportFormat.losslessCopy => AurampvExportFormatCode.losslessCopy,
+      ClipExportFormat.mp4Encode => AurampvExportFormatCode.mp4Av1,
+      ClipExportFormat.gif => AurampvExportFormatCode.gif,
+      ClipExportFormat.avif => AurampvExportFormatCode.avif,
+    };
   }
 
-  Future<void> _deletePartialOutput(String outputPath) async {
-    try {
-      final f = File(outputPath);
-      if (await f.exists()) {
-        await f.delete();
-      }
-    } catch (_) {}
+  Future<void> cancelExport() {
+    return _ffi.cancelExport();
   }
 
   Future<void> exportClip(
     ClipExportRequest req, {
     required void Function(double progress, String logLine) onProgress,
   }) async {
-    final totalMs = (req.end - req.start).inMilliseconds.clamp(100, 36000000);
-    final args = buildArguments(req);
-    _cancelRequested = false;
-    _activeSessionId = null;
-
-    final completer = Completer<void>();
-
-    final session = await FFmpegKit.executeWithArgumentsAsync(
-      args,
-      (completedSession) async {
-        final rc = await completedSession.getReturnCode();
-        _activeSessionId = null;
-        if (_cancelRequested || ReturnCode.isCancel(rc)) {
-          await _deletePartialOutput(req.outputPath);
-          if (!completer.isCompleted) {
-            completer.completeError(const ExportCancelledException());
-          }
-          return;
-        }
-        if (ReturnCode.isSuccess(rc)) {
-          onProgress(1.0, '导出完成: ${req.outputPath}');
-          if (!completer.isCompleted) {
-            completer.complete();
-          }
-        } else {
-          final failLogs = await completedSession.getFailStackTrace();
-          final String? rawLogs =
-              (failLogs == null || failLogs.isEmpty)
-                  ? await completedSession.getLogsAsString()
-                  : failLogs;
-          final errorDetail =
-              (rawLogs != null && rawLogs.isNotEmpty)
-                  ? rawLogs
-                  : '${rc?.getValue()}';
-          if (!completer.isCompleted) {
-            completer.completeError(
-              Exception('FFmpegKit 导出失败: $errorDetail'),
-            );
-          }
-        }
-      },
-      (log) {
-        final msg = log.getMessage();
-        final progress = _parseTimeProgress(msg, totalMs);
-        onProgress(progress ?? -1, msg);
-      },
-      (statistics) {
-        final timeMs = statistics.getTime();
-        if (timeMs > 0) {
-          onProgress((timeMs / totalMs).clamp(0.0, 0.99), '编码中...');
-        }
-      },
+    final job = AurampvClipJob(
+      inputPath: req.inputPath,
+      outputPath: req.outputPath,
+      startUs: req.start.inMicroseconds,
+      endUs: req.end.inMicroseconds,
+      formatCode: _mapFormatCode(req.format),
+      targetWidth: req.targetWidth,
+      targetHeight: req.targetHeight,
+      cropTop: req.crop.top,
+      cropBottom: req.crop.bottom,
+      cropLeft: req.crop.left,
+      cropRight: req.crop.right,
+      sourceWidth: req.sourceWidth,
+      sourceHeight: req.sourceHeight,
+      crf: req.crf,
     );
 
-    if (!completer.isCompleted) {
-      _activeSessionId = session.getSessionId();
-      if (_cancelRequested && _activeSessionId != null) {
-        await FFmpegKit.cancel(_activeSessionId);
-      }
+    try {
+      await _ffi.exportClip(job, onProgress: onProgress);
+    } on AurampvCancelledException {
+      throw const ExportCancelledException();
     }
-
-    return completer.future;
-  }
-
-  double? _parseTimeProgress(String line, int totalMs) {
-    final match = RegExp(r'time=(\d{2}):(\d{2}):(\d{2})\.(\d{2})').firstMatch(line);
-    if (match == null) return null;
-    final h = int.parse(match.group(1)!);
-    final m = int.parse(match.group(2)!);
-    final s = int.parse(match.group(3)!);
-    final cs = int.parse(match.group(4)!);
-    final currentMs = ((h * 3600 + m * 60 + s) * 1000) + cs * 10;
-    return (currentMs / totalMs).clamp(0.0, 0.99);
   }
 }

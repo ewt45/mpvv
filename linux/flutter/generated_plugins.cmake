@@ -5,7 +5,6 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   desktop_drop
   dynamic_color
-  ffmpeg_kit_flutter_new
   media_kit_libs_linux
   media_kit_video
 )

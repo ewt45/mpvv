@@ -49,3 +49,5 @@ app.*.map.json
 
 android/.gradle/
 android/build/
+/packages/aurampv_ffmpeg/prebuilt
+/.vscode

@@ -34,6 +34,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   late final TextEditingController _heightCtrl;
 
   bool _commandExpanded = false;
+  bool _copiedExportLog = false;
   bool _suppressWidthListener = false;
   bool _suppressHeightListener = false;
   bool _widthValid = false;
@@ -297,7 +298,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
       ClipExportFormat.losslessCopy =>
         '直接复制原音视频流封装为 MKV，速度极快且零画质损失；不支持修改宽高或裁剪。',
       ClipExportFormat.mp4Encode =>
-        '使用 H.264 重新编码为 MP4，兼容各类设备，支持精准剪辑、画面裁剪与缩放。',
+        '使用 AV1 (libsvtav1) 重新编码为 MP4，高压缩率且兼容主流播放器，支持精准剪辑、画面裁剪与缩放。',
       ClipExportFormat.gif =>
         '生成调色板优化的循环 GIF 动图（无音轨），适合短片段与表情包分享。',
       ClipExportFormat.avif =>
@@ -357,6 +358,75 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _copyExportLog(String text) async {
+    if (text.trim().isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    setState(() => _copiedExportLog = true);
+    Future<void>.delayed(const Duration(milliseconds: 1400), () {
+      if (mounted) {
+        setState(() => _copiedExportLog = false);
+      }
+    });
+  }
+
+  Widget _buildExportLogRow(
+    BuildContext context, {
+    required String text,
+    Color? textColor,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.08),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: SelectableText(
+                text,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: textColor ?? cs.onSurfaceVariant,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          TextButton.icon(
+            onPressed: () => _copyExportLog(text),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: Icon(
+              _copiedExportLog ? Icons.check_rounded : Icons.copy_rounded,
+              size: 14,
+              color: _copiedExportLog ? cs.primary : cs.onSurfaceVariant,
+            ),
+            label: Text(
+              _copiedExportLog ? '已复制' : '复制',
+              style: TextStyle(
+                fontSize: 11,
+                color: _copiedExportLog ? cs.primary : cs.onSurfaceVariant,
+              ),
+            ),
           ),
         ],
       ),
@@ -1006,7 +1076,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                                 child: Text(
                                   '最终 ffmpeg 命令：' +
                                       (!_commandExpanded
-                                          ? (commandText ?? '参数未就绪，请先设置有效的导出选项。')
+                                          ? (commandText ?? '参数未就绪')
                                           : ''),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -1058,37 +1128,33 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                   LinearProgressIndicator(
                     value: c.exportProgress > 0 ? c.exportProgress : null,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    c.exportLog,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ] else if (c.lastExportedFile != null) ...[
-                  Text(
-                    '导出成功: ${c.lastExportedFile}',
-                    style: TextStyle(
-                      color: cs.primary,
-                      fontSize: 12,
+                  if (c.exportLog.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _buildExportLogRow(
+                      context,
+                      text: c.exportLog,
+                      textColor: cs.onSurface,
                     ),
+                  ],
+                ] else if (c.lastExportedFile != null) ...[
+                  _buildExportLogRow(
+                    context,
+                    text: '导出成功: ${c.lastExportedFile}',
+                    textColor: cs.primary,
                   ),
                 ] else if (c.exportNeedsFolderPick) ...[
-                  Text(
-                    c.exportLog,
-                    style: TextStyle(
-                      color: cs.error,
-                      fontSize: 12,
-                    ),
+                  _buildExportLogRow(
+                    context,
+                    text: c.exportLog,
+                    textColor: cs.error,
                   ),
                 ] else if (c.exportLog.isNotEmpty) ...[
-                  Text(
-                    c.exportLog,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
+                  _buildExportLogRow(
+                    context,
+                    text: c.exportLog,
+                    textColor: c.exportLog.startsWith('导出错误')
+                        ? cs.error
+                        : cs.onSurfaceVariant,
                   ),
                 ],
                 const SizedBox(height: 14),

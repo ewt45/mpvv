@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.11.1
+  ffi: ^2.1.4
 
   # Core libmpv playback engine
   media_kit: ^1.2.6
@@ -33,8 +34,9 @@ dependencies:
   http: ^1.6.0
   xml: ^7.1.0
 
-  # Cross-platform FFmpeg clip trimming & GIF/AVIF transcoding (Linux x64 & Android)
-  ffmpeg_kit_flutter_new: ^5.0.0
+  # Cross-platform FFmpeg C-API FFI clip trimming & AV1/GIF/AVIF transcoding (Linux x64 & Android)
+  aurampv_ffmpeg:
+    path: packages/aurampv_ffmpeg
 
   # Android background audio service & Picture-in-Picture
   audio_service: ^0.18.19

@@ -1,0 +1,6 @@
+{
+  global:
+    aurampv_ffmpeg_*;
+  local:
+    *;
+};

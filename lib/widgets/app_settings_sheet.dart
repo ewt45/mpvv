@@ -1,3 +1,4 @@
+import 'package:aurampv_ffmpeg/aurampv_ffmpeg.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controllers/player_controller.dart';
@@ -430,7 +431,100 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
           icon: const Icon(Icons.folder_open),
           label: const Text('打开应用数据目录'),
         ),
+        const Divider(height: 24),
+        Text(
+          '开源协议与第三方声明',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'AuraMPV 主程序遵循 GNU GPL v3.0 开源协议。片段剪辑与转码通过自建 FFI 动态库 libaurampv_ffmpeg.so 静态集成 LGPL FFmpeg C 库、SVT-AV1、dav1d 与 zlib，不含非自由及闭源模块。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showOpenSourceNoticesDialog(context),
+                  icon: const Icon(Icons.description_outlined, size: 16),
+                  label: const Text('查看 FFmpeg 与第三方开源声明'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  Future<void> _showOpenSourceNoticesDialog(BuildContext context) async {
+    final cs = Theme.of(context).colorScheme;
+    final nativeSummary = AurampvFfmpeg.licenseSummary();
+    final noticeText = '''
+AuraMPV 遵循 GNU General Public License v3.0 (GPL-3.0) 开源协议。
+
+【片段剪辑与转码核心 (aurampv_ffmpeg FFI)】
+$nativeSummary
+
+• 输出支持：无损复制 (MKV)、AV1 MP4 (libsvtav1 + AAC)、调色板 GIF、动态 AVIF (libsvtav1)。
+• 输入支持：FFmpeg 内置解复用/解码器与静态 libdav1d (AV1)，已移除 libx264 与所有 nonfree 组件。
+• 编译隔离：仅静态编译 libavformat / libavcodec / libavfilter / libswscale / libswresample / libavutil（--disable-programs --disable-doc --disable-shared --enable-static --enable-version3），并通过符号隐藏封装于 libaurampv_ffmpeg.so。
+
+【其他核心原生与开源依赖】
+• mpv / libmpv (media_kit): LGPL-2.1+ / GPL-2.0+
+• material_ui / path / path_provider / crypto / http / intl: BSD-3-Clause
+• sqflite / sqflite_common_ffi: BSD-2-Clause
+• file_picker / xml / audio_service / floating / window_manager: MIT
+• dynamic_color / desktop_drop: Apache-2.0
+
+完整协议正文与构建参数详情请参阅仓库根目录 LICENSE 与 README.md。
+'''.trim();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('开源协议与第三方声明'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              noticeText,
+              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: noticeText));
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('复制声明'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
     );
   }
 
