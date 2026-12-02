@@ -83,7 +83,7 @@ class FfmpegService {
           'make_zero',
           req.outputPath,
         ];
-      case ClipExportFormat.mp4Encode:
+      case ClipExportFormat.encode:
         final filters = _buildTransformFilters(req, requireEven: false);
         return [
           '-y',
@@ -93,19 +93,23 @@ class FfmpegService {
           durationStr,
           '-i',
           req.inputPath,
+          '-map',
+          '0',
           if (filters.isNotEmpty) ...['-vf', filters.join(',')],
-          '-c:v',
+          '-c',
+          'copy',
+          '-c:v:0',
           'libsvtav1',
           '-preset',
-          '6',
+          req.preset.toString(),
           '-crf',
           req.crf.toString(),
+          if (req.videoEncThreads > 0) ...[
+            '-svtav1-params',
+            'lp=${req.videoEncThreads}',
+          ],
           '-pix_fmt',
           'yuv420p',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '192k',
           req.outputPath,
         ];
       case ClipExportFormat.gif:
@@ -143,7 +147,11 @@ class FfmpegService {
           '-crf',
           req.crf.toString(),
           '-preset',
-          '6',
+          req.preset.toString(),
+          if (req.videoEncThreads > 0) ...[
+            '-svtav1-params',
+            'lp=${req.videoEncThreads}',
+          ],
           '-pix_fmt',
           'yuv420p',
           '-an',
@@ -164,7 +172,7 @@ class FfmpegService {
   static int _mapFormatCode(ClipExportFormat format) {
     return switch (format) {
       ClipExportFormat.losslessCopy => AurampvExportFormatCode.losslessCopy,
-      ClipExportFormat.mp4Encode => AurampvExportFormatCode.mp4Av1,
+      ClipExportFormat.encode => AurampvExportFormatCode.compress,
       ClipExportFormat.gif => AurampvExportFormatCode.gif,
       ClipExportFormat.avif => AurampvExportFormatCode.avif,
     };
@@ -193,6 +201,8 @@ class FfmpegService {
       sourceWidth: req.sourceWidth,
       sourceHeight: req.sourceHeight,
       crf: req.crf,
+      preset: req.preset,
+      videoEncThreads: req.videoEncThreads,
     );
 
     try {

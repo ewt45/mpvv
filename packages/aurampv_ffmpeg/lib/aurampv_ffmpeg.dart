@@ -10,8 +10,8 @@ import 'aurampv_ffmpeg_bindings_generated.dart' as bindings;
 abstract final class AurampvExportFormatCode {
   static const int losslessCopy =
       bindings.AurampvExportFormat.AURAMPV_FORMAT_LOSSLESS_COPY;
-  static const int mp4Av1 =
-      bindings.AurampvExportFormat.AURAMPV_FORMAT_MP4_AV1;
+  static const int compress =
+      bindings.AurampvExportFormat.AURAMPV_FORMAT_COMPRESS;
   static const int gif = bindings.AurampvExportFormat.AURAMPV_FORMAT_GIF;
   static const int avif = bindings.AurampvExportFormat.AURAMPV_FORMAT_AVIF;
 }
@@ -40,6 +40,8 @@ class AurampvClipJob {
   final int sourceWidth;
   final int sourceHeight;
   final int crf;
+  final int preset;
+  final int videoEncThreads;
 
   const AurampvClipJob({
     required this.inputPath,
@@ -56,6 +58,8 @@ class AurampvClipJob {
     required this.sourceWidth,
     required this.sourceHeight,
     required this.crf,
+    this.preset = 6,
+    this.videoEncThreads = 0,
   });
 }
 
@@ -87,7 +91,9 @@ int _executeInWorkerIsolate(int taskAddress, AurampvClipJob job) {
       ..crop_right = job.cropRight
       ..source_width = job.sourceWidth
       ..source_height = job.sourceHeight
-      ..crf = job.crf;
+      ..crf = job.crf
+      ..preset = job.preset
+      ..video_enc_threads = job.videoEncThreads;
 
     return bindings.aurampv_ffmpeg_execute(taskPtr, paramsPtr);
   } finally {

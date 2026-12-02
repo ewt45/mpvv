@@ -481,7 +481,7 @@ AuraMPV 遵循 GNU General Public License v3.0 (GPL-3.0) 开源协议。
 【片段剪辑与转码核心 (aurampv_ffmpeg FFI)】
 $nativeSummary
 
-• 输出支持：无损复制 (MKV)、AV1 MP4 (libsvtav1 + AAC)、调色板 GIF、动态 AVIF (libsvtav1)。
+• 输出支持：无损复制 (MKV)、转码压缩 MKV (libsvtav1 视频重编码 + 其余轨道直拷)、调色板 GIF、动态 AVIF (libsvtav1)。
 • 输入支持：FFmpeg 内置解复用/解码器与静态 libdav1d (AV1)，已移除 libx264 与所有 nonfree 组件。
 • 编译隔离：仅静态编译 libavformat / libavcodec / libavfilter / libswscale / libswresample / libavutil（--disable-programs --disable-doc --disable-shared --enable-static --enable-version3），并通过符号隐藏封装于 libaurampv_ffmpeg.so。
 

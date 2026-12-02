@@ -297,8 +297,8 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     return switch (format) {
       ClipExportFormat.losslessCopy =>
         '直接复制原音视频流封装为 MKV，速度极快且零画质损失；不支持修改宽高或裁剪。',
-      ClipExportFormat.mp4Encode =>
-        '使用 AV1 (libsvtav1) 重新编码为 MP4，高压缩率且兼容主流播放器，支持精准剪辑、画面裁剪与缩放。',
+      ClipExportFormat.encode =>
+        '仅使用 AV1 (libsvtav1) 重新编码压缩视频轨，音频、字幕等其余轨道直接复制并统一封装为 MKV，支持精准剪辑、画面裁剪与缩放。',
       ClipExportFormat.gif =>
         '生成调色板优化的循环 GIF 动图（无音轨），适合短片段与表情包分享。',
       ClipExportFormat.avif =>
@@ -507,7 +507,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
 
         final ext = switch (c.clipFormat) {
           ClipExportFormat.losslessCopy => 'mkv',
-          ClipExportFormat.mp4Encode => 'mp4',
+          ClipExportFormat.encode => 'mkv',
           ClipExportFormat.gif => 'gif',
           ClipExportFormat.avif => 'avif',
         };
@@ -584,6 +584,8 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                   sourceWidth: srcW,
                   sourceHeight: srcH,
                   crf: c.clipCrf,
+                  preset: c.clipPreset,
+                  videoEncThreads: c.clipVideoEncThreads,
                 ),
               )
             : null;
@@ -607,7 +609,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                       label: '无损复制',
                     ),
                     DropdownMenuEntry(
-                      value: ClipExportFormat.mp4Encode,
+                      value: ClipExportFormat.encode,
                       label: '转码压缩',
                     ),
                     DropdownMenuEntry(
@@ -886,126 +888,256 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                         ],
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              croppedSummary != null
-                                  ? '画面裁剪 · $croppedSummary (px)'
-                                  : '画面裁剪 (px)',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelLarge
-                                  ?.copyWith(color: cs.onSurface),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: isLossless
+                            ? null
+                            : () => c.setClipMoreOptionsExpanded(
+                                  !c.clipMoreOptionsExpanded,
+                                ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              children: [
+                                const SizedBox(width: 24),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        '更多选项',
+                                        textAlign: TextAlign.center,
+                                        style: Theme.of(context).textTheme.labelLarge?.copyWith(color: cs.onSurface),
+                                      ),
+                                      if (!c.clipMoreOptionsExpanded || isLossless) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '画面裁剪，导出质量等',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                                color: cs.onSurfaceVariant,
+                                                fontSize: 11,
+                                              ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 24,
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Icon(
+                                      (!isLossless && c.clipMoreOptionsExpanded)
+                                          ? Icons.expand_less_rounded
+                                          : Icons.expand_more_rounded,
+                                      size: 20,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          IconButton(
-                            tooltip: '手动框选裁剪区域',
-                            onPressed:
-                                !isLossless ? widget.onStartManualCrop : null,
-                            icon: const Icon(Icons.pan_tool_outlined),
-                          ),
-                          IconButton(
-                            tooltip: '清除',
-                            onPressed: (!isLossless && c.clipCrop.hasCrop)
-                                ? () {
-                                    _topCtrl.clear();
-                                    _bottomCtrl.clear();
-                                    _leftCtrl.clear();
-                                    _rightCtrl.clear();
-                                    c.clearClipCrop();
-                                  }
-                                : null,
-                            icon: const Icon(Icons.delete_outline_rounded),
-                          ),
-                        ],
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final topField = _buildCropField(
-                            controller: _topCtrl,
-                            label: '上',
-                            enabled: !isLossless,
-                            onValueChanged: (v) =>
-                                _updateCropMargin(c, top: v ?? 0),
-                          );
-                          final bottomField = _buildCropField(
-                            controller: _bottomCtrl,
-                            label: '下',
-                            enabled: !isLossless,
-                            onValueChanged: (v) =>
-                                _updateCropMargin(c, bottom: v ?? 0),
-                          );
-                          final leftField = _buildCropField(
-                            controller: _leftCtrl,
-                            label: '左',
-                            enabled: !isLossless,
-                            onValueChanged: (v) =>
-                                _updateCropMargin(c, left: v ?? 0),
-                          );
-                          final rightField = _buildCropField(
-                            controller: _rightCtrl,
-                            label: '右',
-                            enabled: !isLossless,
-                            onValueChanged: (v) =>
-                                _updateCropMargin(c, right: v ?? 0),
-                          );
-
-                          if (constraints.maxWidth >= 320) {
-                            return Row(
-                              children: [
-                                Expanded(child: topField),
-                                const SizedBox(width: 8),
-                                Expanded(child: bottomField),
-                                const SizedBox(width: 8),
-                                Expanded(child: leftField),
-                                const SizedBox(width: 8),
-                                Expanded(child: rightField),
-                              ],
+                      if (!isLossless && c.clipMoreOptionsExpanded) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                croppedSummary != null
+                                    ? '画面裁剪 · $croppedSummary (px)'
+                                    : '画面裁剪 (px)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelLarge
+                                    ?.copyWith(color: cs.onSurface),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '手动框选裁剪区域',
+                              onPressed: widget.onStartManualCrop,
+                              icon: const Icon(Icons.pan_tool_outlined),
+                            ),
+                            IconButton(
+                              tooltip: '清除',
+                              onPressed: c.clipCrop.hasCrop
+                                  ? () {
+                                      _topCtrl.clear();
+                                      _bottomCtrl.clear();
+                                      _leftCtrl.clear();
+                                      _rightCtrl.clear();
+                                      c.clearClipCrop();
+                                    }
+                                  : null,
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final topField = _buildCropField(
+                              controller: _topCtrl,
+                              label: '上',
+                              enabled: true,
+                              onValueChanged: (v) =>
+                                  _updateCropMargin(c, top: v ?? 0),
                             );
-                          }
-                          return Column(
-                            children: [
-                              Row(
+                            final bottomField = _buildCropField(
+                              controller: _bottomCtrl,
+                              label: '下',
+                              enabled: true,
+                              onValueChanged: (v) =>
+                                  _updateCropMargin(c, bottom: v ?? 0),
+                            );
+                            final leftField = _buildCropField(
+                              controller: _leftCtrl,
+                              label: '左',
+                              enabled: true,
+                              onValueChanged: (v) =>
+                                  _updateCropMargin(c, left: v ?? 0),
+                            );
+                            final rightField = _buildCropField(
+                              controller: _rightCtrl,
+                              label: '右',
+                              enabled: true,
+                              onValueChanged: (v) =>
+                                  _updateCropMargin(c, right: v ?? 0),
+                            );
+
+                            if (constraints.maxWidth >= 320) {
+                              return Row(
                                 children: [
                                   Expanded(child: topField),
-                                  const SizedBox(width: 10),
+                                  const SizedBox(width: 8),
                                   Expanded(child: bottomField),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
+                                  const SizedBox(width: 8),
                                   Expanded(child: leftField),
-                                  const SizedBox(width: 10),
+                                  const SizedBox(width: 8),
                                   Expanded(child: rightField),
                                 ],
+                              );
+                            }
+                            return Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: topField),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: bottomField),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    Expanded(child: leftField),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: rightField),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        if (c.clipFormat == ClipExportFormat.encode ||
+                            c.clipFormat == ClipExportFormat.avif) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            'CRF 质量因子: ${c.clipCrf} (越小画质越高)',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelLarge
+                                ?.copyWith(color: cs.onSurface),
+                          ),
+                          Slider(
+                            value: c.clipCrf.toDouble(),
+                            min: 18,
+                            max: 42,
+                            divisions: 24,
+                            onChanged: (v) => c.setClipCrf(v.round()),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Preset 编码预设: ${c.clipPreset} (越大越快/更省资源)',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelLarge
+                                ?.copyWith(color: cs.onSurface),
+                          ),
+                          Slider(
+                            value: c.clipPreset.toDouble(),
+                            min: 4,
+                            max: 10,
+                            divisions: 6,
+                            onChanged: (v) => c.setClipPreset(v.round()),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            '视频编码核心数',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelLarge
+                                ?.copyWith(color: cs.onSurface),
+                          ),
+                          const SizedBox(height: 8),
+                          DropdownMenu<int>(
+                            key: ValueKey(
+                              'enc_threads_${c.clipVideoEncThreads}_${c.maxVideoEncThreads}',
+                            ),
+                            initialSelection: c.clipVideoEncThreads,
+                            expandedInsets: EdgeInsets.zero,
+                            selectOnly: true,
+                            inputDecorationTheme: const InputDecorationTheme(
+                              border: OutlineInputBorder(),
+                            ),
+                            dropdownMenuEntries: [
+                              for (int i = 1; i <= c.maxVideoEncThreads; i++)
+                                DropdownMenuEntry<int>(
+                                  value: i,
+                                  label: i == c.defaultVideoEncThreads
+                                      ? '$i 核（默认 · 一半核心）'
+                                      : '$i 核',
+                                ),
+                              DropdownMenuEntry<int>(
+                                value: 0,
+                                label:
+                                    '不限制（自动全部 ${c.maxVideoEncThreads} 核）',
                               ),
                             ],
-                          );
-                        },
-                      ),
+                            onSelected: (v) {
+                              if (v != null) {
+                                c.setClipVideoEncThreads(v);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '视频解码核心数采用 FFmpeg 默认值；限制编码核心数可缓解导出卡顿',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                          ),
+                        ],
+                      ],
                     ],
                   ),
                 ),
-                if (c.clipFormat == ClipExportFormat.mp4Encode ||
-                    c.clipFormat == ClipExportFormat.avif) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    'CRF 质量因子: ${c.clipCrf} (越小画质越高)',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  Slider(
-                    value: c.clipCrf.toDouble(),
-                    min: 18,
-                    max: 42,
-                    divisions: 24,
-                    onChanged: (v) => c.setClipCrf(v.round()),
-                  ),
-                ],
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(14),

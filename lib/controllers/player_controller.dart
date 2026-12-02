@@ -106,12 +106,21 @@ class AuraPlayerController extends ChangeNotifier {
   bool clipAspectLinked = true;
   bool _hasCustomClipDimensions = false;
   int clipCrf = 28;
+  int clipPreset = 6;
+  int clipVideoEncThreads = 2;
+  bool clipMoreOptionsExpanded = false;
   bool isExporting = false;
   double exportProgress = 0.0;
   String exportLog = '';
   String? lastExportedFile;
   String? customExportDir;
   bool exportNeedsFolderPick = false;
+
+  int get maxVideoEncThreads =>
+      Platform.numberOfProcessors > 0 ? Platform.numberOfProcessors : 4;
+
+  int get defaultVideoEncThreads =>
+      (maxVideoEncThreads ~/ 2).clamp(1, maxVideoEncThreads);
 
   bool get isClipCropPreviewActive =>
       abLoopEnabled &&
@@ -165,6 +174,13 @@ class AuraPlayerController extends ChangeNotifier {
   Future<void> initialize() async {
     preferences = await _storage.loadPreferences();
     clipFormat = preferences.clipFormat;
+    clipCrf = preferences.clipCrf.clamp(18, 42);
+    clipPreset = preferences.clipPreset.clamp(4, 10);
+    final savedThreads = preferences.clipVideoEncThreads;
+    clipVideoEncThreads = savedThreads == null
+        ? defaultVideoEncThreads
+        : (savedThreads == 0 ? 0 : savedThreads.clamp(1, maxVideoEncThreads));
+    clipMoreOptionsExpanded = preferences.clipMoreOptionsExpanded;
     themeConfigNotifier.value = (
       preferences.seedColorValue,
       preferences.useDarkTheme,
@@ -1154,6 +1170,38 @@ class AuraPlayerController extends ChangeNotifier {
     final clamped = crf.clamp(18, 42);
     if (clipCrf == clamped) return;
     clipCrf = clamped;
+    final nextPrefs = preferences.copyWith(clipCrf: clamped);
+    preferences = nextPrefs;
+    unawaited(_storage.savePreferences(nextPrefs));
+    notifyListeners();
+  }
+
+  void setClipPreset(int preset) {
+    final clamped = preset.clamp(4, 10);
+    if (clipPreset == clamped) return;
+    clipPreset = clamped;
+    final nextPrefs = preferences.copyWith(clipPreset: clamped);
+    preferences = nextPrefs;
+    unawaited(_storage.savePreferences(nextPrefs));
+    notifyListeners();
+  }
+
+  void setClipVideoEncThreads(int threads) {
+    final normalized = threads <= 0 ? 0 : threads.clamp(1, maxVideoEncThreads);
+    if (clipVideoEncThreads == normalized) return;
+    clipVideoEncThreads = normalized;
+    final nextPrefs = preferences.copyWith(clipVideoEncThreads: normalized);
+    preferences = nextPrefs;
+    unawaited(_storage.savePreferences(nextPrefs));
+    notifyListeners();
+  }
+
+  void setClipMoreOptionsExpanded(bool expanded) {
+    if (clipMoreOptionsExpanded == expanded) return;
+    clipMoreOptionsExpanded = expanded;
+    final nextPrefs = preferences.copyWith(clipMoreOptionsExpanded: expanded);
+    preferences = nextPrefs;
+    unawaited(_storage.savePreferences(nextPrefs));
     notifyListeners();
   }
 
@@ -1256,6 +1304,13 @@ class AuraPlayerController extends ChangeNotifier {
       return;
     }
 
+    if (abLoopEnabled) {
+      abLoopEnabled = false;
+    }
+    if (playing) {
+      await player.pause();
+    }
+
     isExporting = true;
     exportProgress = 0.0;
     exportLog = '准备 FFmpeg 导出任务...';
@@ -1267,7 +1322,7 @@ class AuraPlayerController extends ChangeNotifier {
       final ts = DateTime.now().millisecondsSinceEpoch;
       final ext = switch (clipFormat) {
         ClipExportFormat.losslessCopy => 'mkv',
-        ClipExportFormat.mp4Encode => 'mp4',
+        ClipExportFormat.encode => 'mkv',
         ClipExportFormat.gif => 'gif',
         ClipExportFormat.avif => 'avif',
       };
@@ -1292,6 +1347,8 @@ class AuraPlayerController extends ChangeNotifier {
         sourceWidth: srcW,
         sourceHeight: srcH,
         crf: clipCrf,
+        preset: clipPreset,
+        videoEncThreads: clipVideoEncThreads,
       );
 
       await _ffmpegService.exportClip(

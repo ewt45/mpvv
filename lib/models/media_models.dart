@@ -6,7 +6,7 @@ enum AspectMode { fit, fill, ratio16x9, ratio21x9, ratio4x3 }
 
 enum DanmakuMode { scroll, top, bottom }
 
-enum ClipExportFormat { losslessCopy, mp4Encode, gif, avif }
+enum ClipExportFormat { losslessCopy, encode, gif, avif }
 
 enum PlayerDrawerKind { tracks, clip, queue, settings }
 
@@ -519,6 +519,10 @@ class MpvPreferences {
   final double longPressSpeedRate;
   final List<ShortcutBinding> shortcuts;
   final ClipExportFormat clipFormat;
+  final int clipCrf;
+  final int clipPreset;
+  final int? clipVideoEncThreads;
+  final bool clipMoreOptionsExpanded;
 
   const MpvPreferences({
     this.hwdecMode = 'auto-safe',
@@ -531,6 +535,10 @@ class MpvPreferences {
     this.longPressSpeedRate = 2.0,
     this.shortcuts = kDefaultShortcutBindings,
     this.clipFormat = ClipExportFormat.losslessCopy,
+    this.clipCrf = 28,
+    this.clipPreset = 6,
+    this.clipVideoEncThreads,
+    this.clipMoreOptionsExpanded = false,
     this.rawMpvConf = '''# AuraMPV Custom mpv.conf
 # 请勿覆盖 vo 参数，media_kit 依赖内嵌纹理渲染
 hwdec=auto-safe
@@ -555,6 +563,10 @@ keep-open=yes
     double? longPressSpeedRate,
     List<ShortcutBinding>? shortcuts,
     ClipExportFormat? clipFormat,
+    int? clipCrf,
+    int? clipPreset,
+    int? clipVideoEncThreads,
+    bool? clipMoreOptionsExpanded,
   }) {
     return MpvPreferences(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -569,6 +581,11 @@ keep-open=yes
       longPressSpeedRate: longPressSpeedRate ?? this.longPressSpeedRate,
       shortcuts: shortcuts ?? this.shortcuts,
       clipFormat: clipFormat ?? this.clipFormat,
+      clipCrf: clipCrf ?? this.clipCrf,
+      clipPreset: clipPreset ?? this.clipPreset,
+      clipVideoEncThreads: clipVideoEncThreads ?? this.clipVideoEncThreads,
+      clipMoreOptionsExpanded:
+          clipMoreOptionsExpanded ?? this.clipMoreOptionsExpanded,
     );
   }
 
@@ -587,6 +604,10 @@ keep-open=yes
         'longPressSpeedRate': longPressSpeedRate,
         'shortcuts': shortcuts.map((e) => e.toJson()).toList(),
         'clipFormat': clipFormat.name,
+        'clipCrf': clipCrf,
+        'clipPreset': clipPreset,
+        'clipVideoEncThreads': clipVideoEncThreads,
+        'clipMoreOptionsExpanded': clipMoreOptionsExpanded,
       };
 
   factory MpvPreferences.fromJsonString(String source) {
@@ -636,6 +657,15 @@ keep-open=yes
           orElse: () => ClipExportFormat.losslessCopy,
         );
       }(),
+      clipCrf: ((json['clipCrf'] as num?)?.toInt() ?? 28).clamp(18, 42),
+      clipPreset: ((json['clipPreset'] as num?)?.toInt() ?? 6).clamp(4, 10),
+      clipVideoEncThreads: () {
+        final raw = (json['clipVideoEncThreads'] as num?)?.toInt();
+        if (raw == null) return null;
+        return raw < 0 ? 0 : raw;
+      }(),
+      clipMoreOptionsExpanded:
+          json['clipMoreOptionsExpanded'] as bool? ?? false,
     );
   }
 }
@@ -700,6 +730,8 @@ class ClipExportRequest {
   final int sourceWidth;
   final int sourceHeight;
   final int crf;
+  final int preset;
+  final int videoEncThreads;
 
   const ClipExportRequest({
     required this.inputPath,
@@ -713,6 +745,8 @@ class ClipExportRequest {
     required this.sourceWidth,
     required this.sourceHeight,
     this.crf = 28,
+    this.preset = 6,
+    this.videoEncThreads = 0,
   });
 }
 

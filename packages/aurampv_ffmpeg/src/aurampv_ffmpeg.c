@@ -7,16 +7,12 @@
 #include <libavfilter/buffersink.h>
 #include <libavfilter/buffersrc.h>
 #include <libavformat/avformat.h>
-#include <libavutil/audio_fifo.h>
-#include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/mathematics.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
-#include <libavutil/samplefmt.h>
-#include <libswresample/swresample.h>
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -133,7 +129,7 @@ static int build_video_filter_spec(const AurampvClipParams* params,
   int out_w = params->target_width > 0 ? params->target_width : base_w;
   int out_h = params->target_height > 0 ? params->target_height : base_h;
 
-  if (params->format == AURAMPV_FORMAT_MP4_AV1 ||
+  if (params->format == AURAMPV_FORMAT_COMPRESS ||
       params->format == AURAMPV_FORMAT_AVIF) {
     if (out_w > 1 && (out_w & 1)) out_w &= ~1;
     if (out_h > 1 && (out_h & 1)) out_h &= ~1;
@@ -511,105 +507,49 @@ cleanup:
   return ret;
 }
 
-static int drain_audio_fifo(AurampvFfmpegTask* task,
-                            AVAudioFifo* fifo,
-                            AVCodecContext* a_enc_ctx,
-                            AVFormatContext* out_fmt,
-                            AVStream* a_out_st,
-                            AVPacket* out_pkt,
-                            int64_t* next_audio_pts,
-                            int64_t* last_a_dts,
-                            int flush_all) {
-  int ret = 0;
-  int frame_size = a_enc_ctx->frame_size > 0 ? a_enc_ctx->frame_size : 1024;
-  AVFrame* out_frame = av_frame_alloc();
-  if (!out_frame) return AVERROR(ENOMEM);
-
-  while (1) {
-    int queued = av_audio_fifo_size(fifo);
-    if (queued == 0) break;
-    if (!flush_all && queued < frame_size) break;
-
-    int nb_samples = queued < frame_size ? queued : frame_size;
-    av_frame_unref(out_frame);
-    out_frame->nb_samples = nb_samples;
-    ret = av_channel_layout_copy(&out_frame->ch_layout, &a_enc_ctx->ch_layout);
-    if (ret < 0) goto cleanup;
-    out_frame->format = a_enc_ctx->sample_fmt;
-    out_frame->sample_rate = a_enc_ctx->sample_rate;
-
-    ret = av_frame_get_buffer(out_frame, 0);
-    if (ret < 0) goto cleanup;
-
-    int read_samples =
-        av_audio_fifo_read(fifo, (void**)out_frame->data, nb_samples);
-    if (read_samples < 0) {
-      ret = read_samples;
-      goto cleanup;
-    }
-
-    out_frame->pts = *next_audio_pts;
-    *next_audio_pts += read_samples;
-
-    ret = avcodec_send_frame(a_enc_ctx, out_frame);
-    if (ret < 0) goto cleanup;
-
-    ret = flush_encoder_packets(task, out_fmt, a_enc_ctx, a_out_st, out_pkt,
-                                last_a_dts);
-    if (ret < 0) goto cleanup;
-  }
-
-cleanup:
-  av_frame_free(&out_frame);
-  return ret;
-}
-
 static int execute_transcode(AurampvFfmpegTask* task,
                              const AurampvClipParams* params,
                              AVFormatContext* in_fmt) {
   int ret = 0;
   int v_in_idx = -1;
-  int a_in_idx = -1;
   AVStream* v_in_st = NULL;
-  AVStream* a_in_st = NULL;
   AVCodecContext* v_dec_ctx = NULL;
-  AVCodecContext* a_dec_ctx = NULL;
   AVCodecContext* v_enc_ctx = NULL;
-  AVCodecContext* a_enc_ctx = NULL;
   AVFilterGraph* filter_graph = NULL;
   AVFilterContext* buffersrc_ctx = NULL;
   AVFilterContext* buffersink_ctx = NULL;
-  SwrContext* swr_ctx = NULL;
-  AVAudioFifo* audio_fifo = NULL;
   AVFormatContext* out_fmt = NULL;
   AVStream* v_out_st = NULL;
-  AVStream* a_out_st = NULL;
   AVPacket* in_pkt = NULL;
   AVPacket* out_pkt = NULL;
   AVFrame* dec_frame = NULL;
   AVFrame* filt_frame = NULL;
   AVDictionary* mux_opts = NULL;
+  int* stream_map = NULL;
+  int64_t* copy_last_dts = NULL;
+  int64_t* copy_last_pts = NULL;
+  int nb_streams = (int)in_fmt->nb_streams;
   int trailer_needed = 0;
 
   const char* mux_name = NULL;
   enum AVPixelFormat target_pix_fmt = AV_PIX_FMT_YUV420P;
-  int want_audio = 0;
+  int copy_other_streams = 0;
 
   switch (params->format) {
-    case AURAMPV_FORMAT_MP4_AV1:
-      mux_name = "mp4";
+    case AURAMPV_FORMAT_COMPRESS:
+      mux_name = "matroska";
       target_pix_fmt = AV_PIX_FMT_YUV420P;
-      want_audio = 1;
+      copy_other_streams = 1;
       break;
     case AURAMPV_FORMAT_GIF:
       mux_name = "gif";
       target_pix_fmt = AV_PIX_FMT_PAL8;
-      want_audio = 0;
+      copy_other_streams = 0;
       break;
     case AURAMPV_FORMAT_AVIF:
       mux_name = "avif";
       target_pix_fmt = AV_PIX_FMT_YUV420P;
-      want_audio = 0;
+      copy_other_streams = 0;
       break;
     default:
       task_set_error(task, "不支持的导出格式: %d", params->format);
@@ -640,39 +580,10 @@ static int execute_transcode(AurampvFfmpegTask* task,
     task_set_ffmpeg_error(task, "复制视频解码参数失败", ret);
     goto cleanup;
   }
-  v_dec_ctx->thread_count = 0;
   ret = avcodec_open2(v_dec_ctx, v_dec, NULL);
   if (ret < 0) {
     task_set_ffmpeg_error(task, "打开视频解码器失败", ret);
     goto cleanup;
-  }
-
-  if (want_audio) {
-    a_in_idx = av_find_best_stream(in_fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
-    if (a_in_idx >= 0) {
-      a_in_st = in_fmt->streams[a_in_idx];
-      const AVCodec* a_dec = avcodec_find_decoder(a_in_st->codecpar->codec_id);
-      if (a_dec) {
-        a_dec_ctx = avcodec_alloc_context3(a_dec);
-        if (!a_dec_ctx) {
-          ret = AVERROR(ENOMEM);
-          task_set_ffmpeg_error(task, "分配音频解码上下文失败", ret);
-          goto cleanup;
-        }
-        ret = avcodec_parameters_to_context(a_dec_ctx, a_in_st->codecpar);
-        if (ret < 0) {
-          task_set_ffmpeg_error(task, "复制音频解码参数失败", ret);
-          goto cleanup;
-        }
-        ret = avcodec_open2(a_dec_ctx, a_dec, NULL);
-        if (ret < 0) {
-          task_set_ffmpeg_error(task, "打开音频解码器失败", ret);
-          goto cleanup;
-        }
-      } else {
-        a_in_idx = -1;
-      }
-    }
   }
 
   char filter_descr[1024];
@@ -741,15 +652,27 @@ static int execute_transcode(AurampvFfmpegTask* task,
     v_enc_ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
   }
 
-  if (params->format == AURAMPV_FORMAT_MP4_AV1 ||
+  if (params->format == AURAMPV_FORMAT_COMPRESS ||
       params->format == AURAMPV_FORMAT_AVIF) {
     int crf = params->crf;
     if (crf < 18) crf = 18;
     if (crf > 63) crf = 63;
+    int preset = params->preset;
+    if (preset < 4 || preset > 10) preset = 6;
     char crf_str[16];
+    char preset_str[16];
     snprintf(crf_str, sizeof(crf_str), "%d", crf);
-    av_opt_set(v_enc_ctx->priv_data, "preset", "6", 0);
+    snprintf(preset_str, sizeof(preset_str), "%d", preset);
+    av_opt_set(v_enc_ctx->priv_data, "preset", preset_str, 0);
     av_opt_set(v_enc_ctx->priv_data, "crf", crf_str, 0);
+
+    if (params->video_enc_threads > 0) {
+      char svt_params[64];
+      v_enc_ctx->thread_count = params->video_enc_threads;
+      snprintf(svt_params, sizeof(svt_params), "lp=%d",
+               params->video_enc_threads);
+      av_opt_set(v_enc_ctx->priv_data, "svtav1-params", svt_params, 0);
+    }
   }
 
   ret = avcodec_open2(v_enc_ctx, v_enc, NULL);
@@ -758,93 +681,89 @@ static int execute_transcode(AurampvFfmpegTask* task,
     goto cleanup;
   }
 
-  v_out_st = avformat_new_stream(out_fmt, NULL);
-  if (!v_out_st) {
-    ret = AVERROR(ENOMEM);
-    task_set_ffmpeg_error(task, "创建输出视频流失败", ret);
-    goto cleanup;
-  }
-  ret = avcodec_parameters_from_context(v_out_st->codecpar, v_enc_ctx);
-  if (ret < 0) {
-    task_set_ffmpeg_error(task, "写入视频编码参数失败", ret);
-    goto cleanup;
-  }
-  v_out_st->time_base = v_enc_ctx->time_base;
-  v_out_st->avg_frame_rate = guessed_fr;
-
-  if (a_dec_ctx) {
-    const AVCodec* a_enc = avcodec_find_encoder(AV_CODEC_ID_AAC);
-    if (!a_enc) {
-      task_set_error(task, "未找到内置 AAC 音频编码器");
-      ret = AVERROR_ENCODER_NOT_FOUND;
-      goto cleanup;
-    }
-    a_enc_ctx = avcodec_alloc_context3(a_enc);
-    if (!a_enc_ctx) {
+  if (copy_other_streams) {
+    stream_map = av_calloc((size_t)nb_streams, sizeof(int));
+    copy_last_dts = av_calloc((size_t)nb_streams, sizeof(int64_t));
+    copy_last_pts = av_calloc((size_t)nb_streams, sizeof(int64_t));
+    if (!stream_map || !copy_last_dts || !copy_last_pts) {
       ret = AVERROR(ENOMEM);
-      task_set_ffmpeg_error(task, "分配音频编码上下文失败", ret);
+      task_set_ffmpeg_error(task, "分配流映射缓冲区失败", ret);
       goto cleanup;
     }
+    for (int i = 0; i < nb_streams; i++) {
+      stream_map[i] = -1;
+      copy_last_dts[i] = AV_NOPTS_VALUE;
+      copy_last_pts[i] = AV_NOPTS_VALUE;
+    }
 
-    int out_rate = a_dec_ctx->sample_rate > 0 ? a_dec_ctx->sample_rate : 48000;
-    a_enc_ctx->sample_rate = out_rate;
-    a_enc_ctx->sample_fmt = AV_SAMPLE_FMT_FLTP;
-    a_enc_ctx->bit_rate = 192000;
-    if (a_dec_ctx->ch_layout.nb_channels > 0) {
-      ret = av_channel_layout_copy(&a_enc_ctx->ch_layout, &a_dec_ctx->ch_layout);
-      if (ret < 0) {
-        av_channel_layout_default(&a_enc_ctx->ch_layout, 2);
+    av_dict_copy(&out_fmt->metadata, in_fmt->metadata, 0);
+
+    for (int i = 0; i < nb_streams; i++) {
+      AVStream* in_st = in_fmt->streams[i];
+      if (i == v_in_idx) {
+        v_out_st = avformat_new_stream(out_fmt, NULL);
+        if (!v_out_st) {
+          ret = AVERROR(ENOMEM);
+          task_set_ffmpeg_error(task, "创建输出视频流失败", ret);
+          goto cleanup;
+        }
+        ret = avcodec_parameters_from_context(v_out_st->codecpar, v_enc_ctx);
+        if (ret < 0) {
+          task_set_ffmpeg_error(task, "写入视频编码参数失败", ret);
+          goto cleanup;
+        }
+        v_out_st->time_base = v_enc_ctx->time_base;
+        v_out_st->avg_frame_rate = guessed_fr;
+        v_out_st->disposition = in_st->disposition;
+        av_dict_copy(&v_out_st->metadata, in_st->metadata, 0);
+        stream_map[i] = v_out_st->index;
+      } else {
+        enum AVMediaType mtype = in_st->codecpar->codec_type;
+        if (mtype != AVMEDIA_TYPE_VIDEO && mtype != AVMEDIA_TYPE_AUDIO &&
+            mtype != AVMEDIA_TYPE_SUBTITLE && mtype != AVMEDIA_TYPE_ATTACHMENT) {
+          continue;
+        }
+        if (mtype != AVMEDIA_TYPE_ATTACHMENT &&
+            (in_st->codecpar->codec_id == AV_CODEC_ID_NONE ||
+             avformat_query_codec(out_fmt->oformat, in_st->codecpar->codec_id,
+                                  FF_COMPLIANCE_NORMAL) == 0)) {
+          continue;
+        }
+        AVStream* out_st = avformat_new_stream(out_fmt, NULL);
+        if (!out_st) {
+          ret = AVERROR(ENOMEM);
+          task_set_ffmpeg_error(task, "创建复制输出流失败", ret);
+          goto cleanup;
+        }
+        ret = avcodec_parameters_copy(out_st->codecpar, in_st->codecpar);
+        if (ret < 0) {
+          task_set_ffmpeg_error(task, "复制流编码参数失败", ret);
+          goto cleanup;
+        }
+        out_st->codecpar->codec_tag = 0;
+        out_st->time_base = in_st->time_base;
+        out_st->disposition = in_st->disposition;
+        av_dict_copy(&out_st->metadata, in_st->metadata, 0);
+        stream_map[i] = out_st->index;
       }
-    } else {
-      av_channel_layout_default(&a_enc_ctx->ch_layout, 2);
     }
-    a_enc_ctx->time_base = (AVRational){1, a_enc_ctx->sample_rate};
-    if (out_fmt->oformat->flags & AVFMT_GLOBALHEADER) {
-      a_enc_ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    }
-
-    ret = avcodec_open2(a_enc_ctx, a_enc, NULL);
-    if (ret < 0) {
-      task_set_ffmpeg_error(task, "打开 AAC 编码器失败", ret);
-      goto cleanup;
-    }
-
-    a_out_st = avformat_new_stream(out_fmt, NULL);
-    if (!a_out_st) {
+  } else {
+    v_out_st = avformat_new_stream(out_fmt, NULL);
+    if (!v_out_st) {
       ret = AVERROR(ENOMEM);
-      task_set_ffmpeg_error(task, "创建输出音频流失败", ret);
+      task_set_ffmpeg_error(task, "创建输出视频流失败", ret);
       goto cleanup;
     }
-    ret = avcodec_parameters_from_context(a_out_st->codecpar, a_enc_ctx);
+    ret = avcodec_parameters_from_context(v_out_st->codecpar, v_enc_ctx);
     if (ret < 0) {
-      task_set_ffmpeg_error(task, "写入音频编码参数失败", ret);
+      task_set_ffmpeg_error(task, "写入视频编码参数失败", ret);
       goto cleanup;
     }
-    a_out_st->time_base = a_enc_ctx->time_base;
-
-    ret = swr_alloc_set_opts2(
-        &swr_ctx,
-        &a_enc_ctx->ch_layout, a_enc_ctx->sample_fmt, a_enc_ctx->sample_rate,
-        &a_dec_ctx->ch_layout, a_dec_ctx->sample_fmt, a_dec_ctx->sample_rate,
-        0, NULL);
-    if (ret < 0 || !swr_ctx || swr_init(swr_ctx) < 0) {
-      task_set_ffmpeg_error(task, "初始化音频重采样器失败",
-                            ret < 0 ? ret : AVERROR_UNKNOWN);
-      goto cleanup;
-    }
-
-    audio_fifo = av_audio_fifo_alloc(a_enc_ctx->sample_fmt,
-                                     a_enc_ctx->ch_layout.nb_channels, 4096);
-    if (!audio_fifo) {
-      ret = AVERROR(ENOMEM);
-      task_set_ffmpeg_error(task, "分配音频 FIFO 失败", ret);
-      goto cleanup;
-    }
+    v_out_st->time_base = v_enc_ctx->time_base;
+    v_out_st->avg_frame_rate = guessed_fr;
   }
 
-  if (params->format == AURAMPV_FORMAT_MP4_AV1) {
-    av_dict_set(&mux_opts, "movflags", "+faststart", 0);
-  } else if (params->format == AURAMPV_FORMAT_GIF) {
+  if (params->format == AURAMPV_FORMAT_GIF) {
     av_dict_set(&mux_opts, "loop", "0", 0);
   }
 
@@ -871,7 +790,6 @@ static int execute_transcode(AurampvFfmpegTask* task,
       goto cleanup;
     }
     avcodec_flush_buffers(v_dec_ctx);
-    if (a_dec_ctx) avcodec_flush_buffers(a_dec_ctx);
   }
 
   in_pkt = av_packet_alloc();
@@ -885,25 +803,18 @@ static int execute_transcode(AurampvFfmpegTask* task,
   }
 
   int64_t duration_us = params->end_us - params->start_us;
-  int64_t max_audio_samples = a_enc_ctx
-      ? av_rescale(duration_us, a_enc_ctx->sample_rate, AV_TIME_BASE)
-      : 0;
-  int64_t total_audio_samples_queued = 0;
-  int64_t next_audio_pts = 0;
   int64_t last_v_pts = AV_NOPTS_VALUE;
   int64_t last_v_dts = AV_NOPTS_VALUE;
-  int64_t last_a_dts = AV_NOPTS_VALUE;
   int video_done = 0;
-  int audio_done = (a_dec_ctx == NULL);
 
   task_set_log(task,
                params->format == AURAMPV_FORMAT_GIF
                    ? "正在渲染调色板并编码 GIF..."
                    : (params->format == AURAMPV_FORMAT_AVIF
                           ? "正在使用 libsvtav1 编码 AVIF..."
-                          : "正在使用 libsvtav1 编码 AV1 MP4..."));
+                          : "正在使用 libsvtav1 转码压缩并封装为 MKV..."));
 
-  while (!(video_done && audio_done)) {
+  while (1) {
     if (atomic_load(&task->cancel_requested)) {
       ret = AVERROR_EXIT;
       goto cleanup;
@@ -923,7 +834,26 @@ static int execute_transcode(AurampvFfmpegTask* task,
       goto cleanup;
     }
 
-    if (in_pkt->stream_index == v_in_idx && !video_done) {
+    int in_idx = in_pkt->stream_index;
+    if (in_idx == v_in_idx) {
+      if (video_done) {
+        int64_t raw_ts =
+            in_pkt->pts != AV_NOPTS_VALUE ? in_pkt->pts : in_pkt->dts;
+        int past_end = !copy_other_streams;
+        if (!past_end && raw_ts != AV_NOPTS_VALUE) {
+          int64_t ts_us = av_rescale_q(raw_ts, v_in_st->time_base, AV_TIME_BASE_Q);
+          if (ts_us > params->end_us + 1000000LL) {
+            past_end = 1;
+          }
+        }
+        av_packet_unref(in_pkt);
+        if (past_end) {
+          ret = 0;
+          break;
+        }
+        continue;
+      }
+
       ret = avcodec_send_packet(v_dec_ctx, in_pkt);
       av_packet_unref(in_pkt);
       if (ret < 0) {
@@ -1007,121 +937,101 @@ static int execute_transcode(AurampvFfmpegTask* task,
           }
         }
       }
-    } else if (a_dec_ctx && in_pkt->stream_index == a_in_idx && !audio_done) {
-      ret = avcodec_send_packet(a_dec_ctx, in_pkt);
-      av_packet_unref(in_pkt);
-      if (ret < 0) {
-        task_set_ffmpeg_error(task, "发送音频包至解码器失败", ret);
-        goto cleanup;
-      }
 
-      while (1) {
-        ret = avcodec_receive_frame(a_dec_ctx, dec_frame);
-        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
+      if (!copy_other_streams && video_done) {
+        ret = 0;
+        break;
+      }
+    } else if (copy_other_streams && in_idx >= 0 && in_idx < nb_streams &&
+               stream_map[in_idx] >= 0) {
+      AVStream* in_st = in_fmt->streams[in_idx];
+      AVStream* out_st = out_fmt->streams[stream_map[in_idx]];
+      enum AVMediaType mtype = in_st->codecpar->codec_type;
+
+      int64_t raw_ts =
+          in_pkt->pts != AV_NOPTS_VALUE ? in_pkt->pts : in_pkt->dts;
+      if (raw_ts != AV_NOPTS_VALUE) {
+        int64_t ts_us = av_rescale_q(raw_ts, in_st->time_base, AV_TIME_BASE_Q);
+        if (video_done &&
+            (mtype == AVMEDIA_TYPE_AUDIO || mtype == AVMEDIA_TYPE_VIDEO) &&
+            ts_us > params->end_us + 1000000LL) {
+          av_packet_unref(in_pkt);
           ret = 0;
           break;
         }
-        if (ret < 0) {
-          task_set_ffmpeg_error(task, "音频解码失败", ret);
-          goto cleanup;
-        }
 
-        int64_t raw_pts = dec_frame->pts != AV_NOPTS_VALUE
-            ? dec_frame->pts
-            : dec_frame->best_effort_timestamp;
-        int64_t frame_us = raw_pts != AV_NOPTS_VALUE
-            ? av_rescale_q(raw_pts, a_in_st->time_base, AV_TIME_BASE_Q)
-            : params->start_us;
-        int64_t frame_dur_us =
-            dec_frame->sample_rate > 0
-                ? av_rescale(dec_frame->nb_samples, AV_TIME_BASE,
-                             dec_frame->sample_rate)
-                : 0;
-
-        if (frame_us + frame_dur_us <= params->start_us) {
-          av_frame_unref(dec_frame);
-          continue;
-        }
-        if (frame_us >= params->end_us) {
-          av_frame_unref(dec_frame);
-          audio_done = 1;
-          break;
-        }
-
-        int out_samples = swr_get_out_samples(swr_ctx, dec_frame->nb_samples);
-        if (out_samples > 0) {
-          uint8_t** converted = NULL;
-          ret = av_samples_alloc_array_and_samples(
-              &converted, NULL, a_enc_ctx->ch_layout.nb_channels, out_samples,
-              a_enc_ctx->sample_fmt, 0);
-          if (ret < 0) {
-            av_frame_unref(dec_frame);
-            task_set_ffmpeg_error(task, "分配音频重采样缓冲失败", ret);
-            goto cleanup;
+        if (mtype == AVMEDIA_TYPE_SUBTITLE) {
+          int64_t dur_us = in_pkt->duration > 0
+              ? av_rescale_q(in_pkt->duration, in_st->time_base, AV_TIME_BASE_Q)
+              : 0;
+          if (ts_us > params->end_us) {
+            av_packet_unref(in_pkt);
+            continue;
           }
-
-          int conv_n = swr_convert(swr_ctx, converted, out_samples,
-                                   (const uint8_t**)dec_frame->extended_data,
-                                   dec_frame->nb_samples);
-          if (conv_n < 0) {
-            av_freep(&converted[0]);
-            av_freep(&converted);
-            av_frame_unref(dec_frame);
-            task_set_ffmpeg_error(task, "音频重采样失败", conv_n);
-            goto cleanup;
-          }
-
-          int skip = 0;
-          if (frame_us < params->start_us && total_audio_samples_queued == 0) {
-            int64_t lead_us = params->start_us - frame_us;
-            int64_t lead_samples =
-                av_rescale(lead_us, a_enc_ctx->sample_rate, AV_TIME_BASE);
-            if (lead_samples > 0 && lead_samples < conv_n) {
-              skip = (int)lead_samples;
-            } else if (lead_samples >= conv_n) {
-              skip = conv_n;
+          if (ts_us < params->start_us) {
+            if (dur_us > 0 && ts_us + dur_us > params->start_us) {
+              int64_t new_end_us = ts_us + dur_us;
+              if (new_end_us > params->end_us) new_end_us = params->end_us;
+              int64_t new_dur_us = new_end_us - params->start_us;
+              in_pkt->pts = av_rescale_q(params->start_us, AV_TIME_BASE_Q,
+                                         in_st->time_base);
+              in_pkt->dts = in_pkt->pts;
+              in_pkt->duration = av_rescale_q(new_dur_us, AV_TIME_BASE_Q,
+                                              in_st->time_base);
+            } else {
+              av_packet_unref(in_pkt);
+              continue;
             }
+          } else if (dur_us > 0 && ts_us + dur_us > params->end_us) {
+            int64_t clamped_dur_us = params->end_us - ts_us;
+            in_pkt->duration = av_rescale_q(clamped_dur_us, AV_TIME_BASE_Q,
+                                            in_st->time_base);
           }
-
-          int usable = conv_n - skip;
-          if (usable > 0 && total_audio_samples_queued < max_audio_samples) {
-            int64_t rem = max_audio_samples - total_audio_samples_queued;
-            if (usable > rem) usable = (int)rem;
-
-            uint8_t* ptrs[8] = {0};
-            int ch_count = a_enc_ctx->ch_layout.nb_channels;
-            int bps = av_get_bytes_per_sample(a_enc_ctx->sample_fmt);
-            for (int ch = 0; ch < ch_count && ch < 8; ch++) {
-              ptrs[ch] = converted[ch] + (size_t)skip * (size_t)bps;
-            }
-            ret = av_audio_fifo_write(audio_fifo, (void**)ptrs, usable);
-            if (ret < 0) {
-              av_freep(&converted[0]);
-              av_freep(&converted);
-              av_frame_unref(dec_frame);
-              task_set_ffmpeg_error(task, "写入音频 FIFO 失败", ret);
-              goto cleanup;
-            }
-            total_audio_samples_queued += usable;
-            if (total_audio_samples_queued >= max_audio_samples) {
-              audio_done = 1;
-            }
+        } else {
+          if (ts_us < params->start_us || ts_us > params->end_us) {
+            av_packet_unref(in_pkt);
+            continue;
           }
-
-          av_freep(&converted[0]);
-          av_freep(&converted);
         }
+      }
 
-        av_frame_unref(dec_frame);
+      int64_t shift_in_tb =
+          av_rescale_q(params->start_us, AV_TIME_BASE_Q, in_st->time_base);
+      if (in_pkt->pts != AV_NOPTS_VALUE) {
+        in_pkt->pts -= shift_in_tb;
+        if (in_pkt->pts < 0) in_pkt->pts = 0;
+      }
+      if (in_pkt->dts != AV_NOPTS_VALUE) {
+        in_pkt->dts -= shift_in_tb;
+        if (in_pkt->dts < 0) in_pkt->dts = 0;
+      }
 
-        ret = drain_audio_fifo(task, audio_fifo, a_enc_ctx, out_fmt, a_out_st,
-                               out_pkt, &next_audio_pts, &last_a_dts, 0);
-        if (ret < 0) {
-          if (ret != AVERROR_EXIT) {
-            task_set_ffmpeg_error(task, "音频编码写入失败", ret);
-          }
-          goto cleanup;
+      av_packet_rescale_ts(in_pkt, in_st->time_base, out_st->time_base);
+      in_pkt->stream_index = stream_map[in_idx];
+      in_pkt->pos = -1;
+
+      if (in_pkt->dts != AV_NOPTS_VALUE) {
+        if (copy_last_dts[in_idx] != AV_NOPTS_VALUE &&
+            in_pkt->dts <= copy_last_dts[in_idx]) {
+          in_pkt->dts = copy_last_dts[in_idx] + 1;
         }
+        if (in_pkt->pts != AV_NOPTS_VALUE && in_pkt->pts < in_pkt->dts) {
+          in_pkt->pts = in_pkt->dts;
+        }
+        copy_last_dts[in_idx] = in_pkt->dts;
+      } else if (in_pkt->pts != AV_NOPTS_VALUE) {
+        if (copy_last_pts[in_idx] != AV_NOPTS_VALUE &&
+            in_pkt->pts <= copy_last_pts[in_idx]) {
+          in_pkt->pts = copy_last_pts[in_idx] + 1;
+        }
+        copy_last_pts[in_idx] = in_pkt->pts;
+      }
+
+      ret = av_interleaved_write_frame(out_fmt, in_pkt);
+      av_packet_unref(in_pkt);
+      if (ret < 0) {
+        task_set_ffmpeg_error(task, "写入复制轨道数据包失败", ret);
+        goto cleanup;
       }
     } else {
       av_packet_unref(in_pkt);
@@ -1208,31 +1118,6 @@ static int execute_transcode(AurampvFfmpegTask* task,
     goto cleanup;
   }
 
-  /* Flush audio FIFO and encoder */
-  if (a_enc_ctx && audio_fifo) {
-    ret = drain_audio_fifo(task, audio_fifo, a_enc_ctx, out_fmt, a_out_st,
-                           out_pkt, &next_audio_pts, &last_a_dts, 1);
-    if (ret < 0) {
-      if (ret != AVERROR_EXIT) {
-        task_set_ffmpeg_error(task, "刷新音频编码缓冲失败", ret);
-      }
-      goto cleanup;
-    }
-    ret = avcodec_send_frame(a_enc_ctx, NULL);
-    if (ret < 0 && ret != AVERROR_EOF) {
-      task_set_ffmpeg_error(task, "结束音频编码器失败", ret);
-      goto cleanup;
-    }
-    ret = flush_encoder_packets(task, out_fmt, a_enc_ctx, a_out_st, out_pkt,
-                                &last_a_dts);
-    if (ret < 0) {
-      if (ret != AVERROR_EXIT) {
-        task_set_ffmpeg_error(task, "写入剩余音频编码包失败", ret);
-      }
-      goto cleanup;
-    }
-  }
-
   if (trailer_needed) {
     ret = av_write_trailer(out_fmt);
     trailer_needed = 0;
@@ -1249,18 +1134,17 @@ cleanup:
   av_frame_free(&dec_frame);
   av_frame_free(&filt_frame);
   avfilter_graph_free(&filter_graph);
-  if (audio_fifo) av_audio_fifo_free(audio_fifo);
-  swr_free(&swr_ctx);
   avcodec_free_context(&v_dec_ctx);
-  avcodec_free_context(&a_dec_ctx);
   avcodec_free_context(&v_enc_ctx);
-  avcodec_free_context(&a_enc_ctx);
   if (out_fmt) {
     if (!(out_fmt->oformat->flags & AVFMT_NOFILE) && out_fmt->pb) {
       avio_closep(&out_fmt->pb);
     }
     avformat_free_context(out_fmt);
   }
+  av_free(stream_map);
+  av_free(copy_last_dts);
+  av_free(copy_last_pts);
   return ret;
 }
 

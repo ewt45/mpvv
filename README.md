@@ -13,7 +13,7 @@
 - **Material 3 沉浸式界面与交互**：采用 `material_ui` 与 `dynamic_color` 动态取色体系；支持文件/文件夹/字幕/弹幕拖拽播放、防遮挡紧邻气泡弹窗（打开媒体、带右键重置的垂直音量条与滚轮刻度倍速条）。
 - **媒体库、队列与断点续播**：单文件与文件夹递归扫描、外挂字幕与音轨、章节跳转、播放队列与 SQLite 历史断点记忆（支持一键清空队列与历史）。
 - **弹弹play 弹幕引擎**：支持前 16MB MD5 匹配、关键词搜剧与评论拉取，兼容本地 `.xml` / `.json` 弹幕导入；基于 `RepaintBoundary` 与 `TextPainter` 布局缓存的高性能渲染层。
-- **自建 FFmpeg C-API FFI 片段剪辑与转码**：A-B 区间剪辑，基于自定义跨平台 FFI 插件 `aurampv_ffmpeg`（Linux 与 Android 统一加载静态链接 FFmpeg 的 `libaurampv_ffmpeg.so`，不启动外部 `ffmpeg` 进程），支持无损 MKV 流复制、**AV1 MP4 (`libsvtav1` + AAC)**、两遍调色板 **GIF**（`palettegen` + `paletteuse`）与动态 **AVIF**（`libsvtav1`）。
+- **自建 FFmpeg C-API FFI 片段剪辑与转码**：A-B 区间剪辑，基于自定义跨平台 FFI 插件 `aurampv_ffmpeg`（Linux 与 Android 统一加载静态链接 FFmpeg 的 `libaurampv_ffmpeg.so`，不启动外部 `ffmpeg` 进程），支持无损 MKV 流复制、**转码压缩 MKV (`libsvtav1` 视频重编码 + 其余轨道直拷)**、两遍调色板 **GIF**（`palettegen` + `paletteuse`）与动态 **AVIF**（`libsvtav1`）。
 - **画中画与后台播放**：支持 Android 原生画中画（PiP）与 `audio_service` 前台通知栏后台音频播放。
 
 ---
@@ -133,8 +133,8 @@ AuraMPV 通过基于 Dart **`package_ffi`**（`hook/build.dart` + `native_toolch
 
 | 组件 | 上游源码仓库 | 开源协议 | 用途说明 |
 | :--- | :--- | :--- | :--- |
-| **FFmpeg 9.1** (`libavformat`, `libavcodec`, `libavfilter`, `libswscale`, `libswresample`, `libavutil`) | https://ffmpeg.org/ / https://git.ffmpeg.org/ffmpeg.git | LGPL-2.1+ / LGPL-3.0（启用 `--enable-version3`，**未启用** `--enable-gpl` 与 `--enable-nonfree`） | 通用视频解复用与解码、无损 MKV 流复制、滤镜裁剪与 Lanczos 缩放、调色板 GIF 生成、AAC 音频编码与 AVIF/MP4 封装 |
-| **SVT-AV1 4.3.0** (`libsvtav1`) | https://gitlab.com/AOMediaCodec/SVT-AV1 | BSD-3-Clause Clear | 高性能 AV1 视频编码（用于 AV1 MP4 与动态 AVIF 导出） |
+| **FFmpeg 9.1** (`libavformat`, `libavcodec`, `libavfilter`, `libswscale`, `libswresample`, `libavutil`) | https://ffmpeg.org/ / https://git.ffmpeg.org/ffmpeg.git | LGPL-2.1+ / LGPL-3.0（启用 `--enable-version3`，**未启用** `--enable-gpl` 与 `--enable-nonfree`） | 通用视频解复用与解码、无损 MKV 流复制、滤镜裁剪与 Lanczos 缩放、调色板 GIF 生成、多轨道直拷与 MKV/AVIF 封装 |
+| **SVT-AV1 4.3.0** (`libsvtav1`) | https://gitlab.com/AOMediaCodec/SVT-AV1 | BSD-3-Clause Clear | 高性能 AV1 视频编码（用于 MKV 转码压缩与动态 AVIF 导出） |
 | **dav1d 1.5.5** (`libdav1d`) | https://code.videolan.org/videolan/dav1d | BSD-2-Clause | 高性能 AV1 视频解码输入支持 |
 | **zlib 1.4** (`libz`) | https://github.com/madler/zlib | Zlib License | 容器标签与压缩数据流解压缩支持 |
 
@@ -189,5 +189,5 @@ AuraMPV 通过基于 Dart **`package_ffi`**（`hook/build.dart` + `native_toolch
 
 - **[mpv / libmpv](https://mpv.io/)**：提供核心音视频解码、硬解调度（VA-API / NVDEC / MediaCodec）、滤镜、音轨/字幕切换与 `mpv.conf` 属性控制（LGPL-2.1+ / GPL-2.0+）。
 - **[FFmpeg](https://ffmpeg.org/)**：提供底层音视频解复用、通用解码、调色板 GIF 生成及转码滤镜管线（LGPL-2.1+ / LGPL-3.0，以 `--enable-version3` 静态编译）。
-- **[SVT-AV1](https://gitlab.com/AOMediaCodec/SVT-AV1)** & **[dav1d](https://code.videolan.org/videolan/dav1d)**：分别提供 AV1 编码（MP4 与动态 AVIF，BSD-3-Clause Clear）与高速 AV1 解码（BSD-2-Clause）。
+- **[SVT-AV1](https://gitlab.com/AOMediaCodec/SVT-AV1)** & **[dav1d](https://code.videolan.org/videolan/dav1d)**：分别提供 AV1 编码（MKV 转码压缩与动态 AVIF，BSD-3-Clause Clear）与高速 AV1 解码（BSD-2-Clause）。
 - **[弹弹play 开放平台](https://api.dandanplay.net/)**：提供动画特征值匹配与弹幕数据接口（联网功能需遵循其服务端 API 使用条款）。

@@ -15,7 +15,8 @@ extern "C" {
 
 typedef enum AurampvExportFormat {
   AURAMPV_FORMAT_LOSSLESS_COPY = 0,
-  AURAMPV_FORMAT_MP4_AV1 = 1,
+  /* Transcode primary video to AV1 (libsvtav1) + copy all other tracks to MKV. */
+  AURAMPV_FORMAT_COMPRESS = 1,
   AURAMPV_FORMAT_GIF = 2,
   AURAMPV_FORMAT_AVIF = 3,
 } AurampvExportFormat;
@@ -43,6 +44,8 @@ typedef struct AurampvClipParams {
   int32_t source_width;
   int32_t source_height;
   int32_t crf;
+  int32_t preset;
+  int32_t video_enc_threads;
 } AurampvClipParams;
 
 typedef struct AurampvFfmpegTask AurampvFfmpegTask;

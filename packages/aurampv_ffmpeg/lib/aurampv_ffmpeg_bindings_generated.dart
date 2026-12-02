@@ -7,7 +7,7 @@ import 'dart:ffi' as ffi;
 
 abstract class AurampvExportFormat {
   static const int AURAMPV_FORMAT_LOSSLESS_COPY = 0;
-  static const int AURAMPV_FORMAT_MP4_AV1 = 1;
+  static const int AURAMPV_FORMAT_COMPRESS = 1;
   static const int AURAMPV_FORMAT_GIF = 2;
   static const int AURAMPV_FORMAT_AVIF = 3;
 }
@@ -60,6 +60,12 @@ final class AurampvClipParams extends ffi.Struct {
 
   @ffi.Int32()
   external int crf;
+
+  @ffi.Int32()
+  external int preset;
+
+  @ffi.Int32()
+  external int video_enc_threads;
 }
 
 final class AurampvFfmpegTask extends ffi.Opaque {}
