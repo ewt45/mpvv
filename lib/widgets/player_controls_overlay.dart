@@ -790,7 +790,9 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           tooltip: '上一首/集',
           onPressed: () {
             _closePopup();
-            c.playPrevious();
+            c.playPrevious(
+              fromQueueDrawer: widget.activeDrawer == PlayerDrawerKind.queue,
+            );
           },
           icon: const Icon(Icons.skip_previous),
         ),
@@ -831,7 +833,9 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           tooltip: '下一首/集',
           onPressed: () {
             _closePopup();
-            c.playNext();
+            c.playNext(
+              fromQueueDrawer: widget.activeDrawer == PlayerDrawerKind.queue,
+            );
           },
           icon: const Icon(Icons.skip_next),
         ),

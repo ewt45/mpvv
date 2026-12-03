@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,12 +9,18 @@ import '../models/media_models.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../widgets/performance_stats_overlay.dart';
 import '../widgets/player_controls_overlay.dart';
+import '../widgets/queue_history_sheet.dart';
 import '../widgets/video_crop_overlay.dart';
 
 class HomeScreen extends StatefulWidget {
   final AuraPlayerController controller;
+  final String? initialMediaPath;
 
-  const HomeScreen({super.key, required this.controller});
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    this.initialMediaPath,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -24,7 +31,91 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _controlsVisible = false;
   PlayerDrawerKind? _activeDrawer;
   bool _isDraggingFiles = false;
+  bool _landingDrawerOpen = false;
+  bool? _lastLandingWide;
+  int _landingQueueTabIndex = 0;
+  bool _showingMissingDialog = false;
   final GlobalKey _videoStageKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.missingMediaNoticeNotifier
+        .addListener(_onMissingMediaNotice);
+    final startupPath = widget.initialMediaPath;
+    if (startupPath != null && startupPath.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(widget.controller.openStartupMediaPath(startupPath));
+        }
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    if (_lastLandingWide != isWide) {
+      _lastLandingWide = isWide;
+      _landingDrawerOpen = isWide;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.missingMediaNoticeNotifier
+        .removeListener(_onMissingMediaNotice);
+    super.dispose();
+  }
+
+  void _onMissingMediaNotice() {
+    final notice = widget.controller.missingMediaNoticeNotifier.value;
+    if (!mounted || notice == null) return;
+
+    if (notice.useDialog) {
+      if (_showingMissingDialog) return;
+      _showingMissingDialog = true;
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            icon: Icon(
+              Icons.error_outline_rounded,
+              color: Theme.of(dialogCtx).colorScheme.error,
+            ),
+            title: const Text('媒体文件不存在'),
+            content: SelectableText(
+              '找不到媒体文件：\n${notice.path}',
+              style: Theme.of(dialogCtx).textTheme.bodyMedium,
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(),
+                child: const Text('确定'),
+              ),
+            ],
+          ),
+        ).whenComplete(() {
+          _showingMissingDialog = false;
+        }),
+      );
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('媒体文件不存在'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    });
+  }
 
   Future<void> _toggleFullscreen() async {
     setState(() => _isFullscreen = !_isFullscreen);
@@ -144,81 +235,243 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildEmptyPlayLanding(AuraPlayerController c) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: Card.outlined(
-          margin: const EdgeInsets.all(24),
-          child: Padding(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.movie_filter_rounded,
-                  size: 56,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'AuraMPV Material 3 播放引擎',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '支持拖拽本地音视频/文件夹/字幕/弹幕到窗口内直接播放，或点击下方按钮导入。',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  alignment: WrapAlignment.center,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 720;
+        final drawerWidth = isWide
+            ? 400.0
+            : (constraints.maxWidth * 0.88).clamp(280.0, 380.0);
+
+        if (isWide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    FilledButton.icon(
-                      onPressed: () async {
-                        await c.pickFiles();
-                        if (mounted && c.currentItem != null) {
-                          setState(() {
-                            _controlsVisible = false;
-                            _activeDrawer = null;
-                          });
-                        }
-                      },
-                      icon: const Icon(Icons.file_open),
-                      label: const Text('打开媒体文件'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () async {
-                        await c.pickFolder();
-                        if (mounted && c.currentItem != null) {
-                          setState(() {
-                            _controlsVisible = false;
-                            _activeDrawer = null;
-                          });
-                        }
-                      },
-                      icon: const Icon(Icons.folder_open),
-                      label: const Text('扫描文件夹'),
-                    ),
-                    if (c.history.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          c.openMedia(c.history.first);
-                          setState(() {
-                            _controlsVisible = false;
-                            _activeDrawer = null;
-                          });
-                        },
-                        icon: const Icon(Icons.history),
-                        label: const Text('继续上次播放'),
+                    Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(24, 60, 24, 24),
+                        child: _buildEmptyWelcomeCard(c),
                       ),
+                    ),
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: _buildLandingQueueToggleButton(),
+                    ),
                   ],
+                ),
+              ),
+              if (_landingDrawerOpen)
+                SizedBox(
+                  width: drawerWidth,
+                  child: _buildLandingQueueDrawerPanel(c, isDockedWide: true),
+                ),
+            ],
+          );
+        }
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 60, 16, 24),
+                child: _buildEmptyWelcomeCard(c),
+              ),
+            ),
+            Positioned(
+              top: 12,
+              right: 12,
+              child: _buildLandingQueueToggleButton(),
+            ),
+            if (_landingDrawerOpen) ...[
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _landingDrawerOpen = false),
+                  child: Container(
+                    color: Colors.black.withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                right: 0,
+                bottom: 0,
+                width: drawerWidth,
+                child: _buildLandingQueueDrawerPanel(c, isDockedWide: false),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildLandingQueueToggleButton() {
+    final cs = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: _landingDrawerOpen ? '收起播放队列与历史' : '打开播放队列与历史',
+      child: FilledButton.tonalIcon(
+        onPressed: () =>
+            setState(() => _landingDrawerOpen = !_landingDrawerOpen),
+        style: _landingDrawerOpen
+            ? FilledButton.styleFrom(
+                backgroundColor: cs.primaryContainer,
+                foregroundColor: cs.onPrimaryContainer,
+              )
+            : null,
+        icon: const Icon(Icons.queue_music_rounded, size: 18),
+        label: const Text('播放队列与历史'),
+      ),
+    );
+  }
+
+  Widget _buildLandingQueueDrawerPanel(
+    AuraPlayerController c, {
+    required bool isDockedWide,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surfaceContainerLow,
+      elevation: isDockedWide ? 2 : 10,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(18),
+          bottomLeft: Radius.circular(18),
+        ),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+            child: Row(
+              children: [
+                Icon(Icons.queue_music_rounded, size: 20, color: cs.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '播放队列与历史',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => setState(() => _landingDrawerOpen = false),
+                  icon: const Icon(Icons.close),
                 ),
               ],
             ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: QueueHistorySheet(
+              controller: c,
+              tabIndex: _landingQueueTabIndex,
+              onTabChanged: (idx) =>
+                  setState(() => _landingQueueTabIndex = idx),
+              onMediaOpened: () {
+                if (mounted) {
+                  setState(() {
+                    _controlsVisible = false;
+                    _activeDrawer = null;
+                  });
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyWelcomeCard(AuraPlayerController c) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: Card.outlined(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.movie_filter_rounded,
+                size: 56,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'AuraMPV Material 3 播放引擎',
+                style: Theme.of(context).textTheme.headlineSmall,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '支持拖拽本地音视频/文件夹/字幕/弹幕到窗口内直接播放，或点击下方按钮导入。',
+                style: Theme.of(context).textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await c.pickFiles();
+                      if (mounted && c.currentItem != null) {
+                        setState(() {
+                          _controlsVisible = false;
+                          _activeDrawer = null;
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.file_open),
+                    label: const Text('打开媒体文件'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      await c.pickFolder();
+                      if (mounted && c.currentItem != null) {
+                        setState(() {
+                          _controlsVisible = false;
+                          _activeDrawer = null;
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('扫描文件夹'),
+                  ),
+                  if (c.history.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final opened = await c.openMedia(
+                          c.history.first,
+                          fromQueueDrawer: false,
+                        );
+                        if (mounted && opened) {
+                          setState(() {
+                            _controlsVisible = false;
+                            _activeDrawer = null;
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.history),
+                      label: const Text('继续上次播放'),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

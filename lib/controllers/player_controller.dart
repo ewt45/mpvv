@@ -70,6 +70,8 @@ class AuraPlayerController extends ChangeNotifier {
   final ValueNotifier<bool> statsOverlayVisible = ValueNotifier<bool>(false);
   final ValueNotifier<PlayerPerformanceStats> performanceStats =
       ValueNotifier<PlayerPerformanceStats>(const PlayerPerformanceStats());
+  final ValueNotifier<({int seq, String path, bool useDialog})?>
+      missingMediaNoticeNotifier = ValueNotifier(null);
 
   MediaChapter? get currentChapter {
     if (chapters.isEmpty) return null;
@@ -142,8 +144,11 @@ class AuraPlayerController extends ChangeNotifier {
   int _lastPersistedDurMs = -1;
   String? _lastPersistedSubPath;
   final Map<String, MediaItem> _historyByPath = {};
+  final Set<String> _missingMediaPaths = {};
+  int _missingMediaNoticeSeq = 0;
   double _lastNonZeroVolume = 100.0;
 
+  bool isMediaMissing(String path) => _missingMediaPaths.contains(path);
   bool get isMuted => volume <= 0.01;
   bool get isShuttingDown => _shutdownFuture != null && !_isDisposed;
   bool get isDisposed => _isDisposed;
@@ -251,6 +256,65 @@ class AuraPlayerController extends ChangeNotifier {
       currentTrack = v;
       notifyListeners();
     }));
+
+    _subs.add(player.stream.error.listen((_) {
+      final item = currentItem;
+      if (item == null || _shutdownFuture != null || _isDisposed) return;
+      final localPath = _resolveLocalFilePath(item.path);
+      if (localPath != null && !File(localPath).existsSync()) {
+        unawaited(_handleRuntimeMissingMedia(item.path));
+      }
+    }));
+  }
+
+  String? _resolveLocalFilePath(String rawPath) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('file://')) {
+      final uri = Uri.tryParse(trimmed);
+      if (uri != null && uri.scheme == 'file') {
+        try {
+          return uri.toFilePath(windows: Platform.isWindows);
+        } catch (_) {}
+      }
+    }
+    final schemeMatch = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):').firstMatch(trimmed);
+    if (schemeMatch != null && schemeMatch.group(1)!.length > 1) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  Future<bool> _checkLocalMediaExists(String rawPath) async {
+    final localPath = _resolveLocalFilePath(rawPath);
+    if (localPath == null) return true;
+    if (localPath.isEmpty) return false;
+    return File(localPath).exists();
+  }
+
+  void _emitMissingMediaNotice(String path, {required bool useDialog}) {
+    if (_superDisposed || _isDisposed) return;
+    missingMediaNoticeNotifier.value = (
+      seq: ++_missingMediaNoticeSeq,
+      path: path,
+      useDialog: useDialog,
+    );
+  }
+
+  Future<void> _handleRuntimeMissingMedia(String path) async {
+    if (_superDisposed || _isDisposed) return;
+    _missingMediaPaths.add(path);
+    await stopAndCloseMedia();
+    _emitMissingMediaNotice(path, useDialog: false);
+  }
+
+  void _pruneMissingMediaPaths() {
+    if (_missingMediaPaths.isEmpty) return;
+    final activePaths = <String>{
+      ...playlist.map((e) => e.path),
+      ...history.map((e) => e.path),
+    };
+    _missingMediaPaths.removeWhere((p) => !activePaths.contains(p));
   }
 
   Future<void> _observeMpvProperties() async {
@@ -591,7 +655,35 @@ class AuraPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openMedia(MediaItem item, {bool resume = true}) async {
+  Future<bool> openStartupMediaPath(String rawPath) async {
+    final normalized = _normalizeDroppedPath(rawPath).trim();
+    if (normalized.isEmpty) return false;
+    final item = _createMediaItem(normalized);
+    final exists = await _checkLocalMediaExists(item.path);
+    if (!exists) {
+      return openMedia(item, resume: true, fromQueueDrawer: false);
+    }
+    await addItemsToPlaylist([item], playFirst: true);
+    return true;
+  }
+
+  Future<bool> openMedia(
+    MediaItem item, {
+    bool resume = true,
+    bool fromQueueDrawer = false,
+  }) async {
+    final exists = await _checkLocalMediaExists(item.path);
+    if (!exists) {
+      _missingMediaPaths.add(item.path);
+      if (!fromQueueDrawer && currentItem != null) {
+        await stopAndCloseMedia();
+      }
+      _emitMissingMediaNotice(item.path, useDialog: !fromQueueDrawer);
+      notifyListeners();
+      return false;
+    }
+    _missingMediaPaths.remove(item.path);
+
     await _persistCurrentPosition(force: true);
     currentItem = item.copyWith(lastPlayedAt: DateTime.now());
     danmakuList = [];
@@ -635,21 +727,28 @@ class AuraPlayerController extends ChangeNotifier {
       unawaited(_refreshPerformanceStats());
     }
     notifyListeners();
+    return true;
   }
 
-  Future<void> playNext() async {
+  Future<void> playNext({bool fromQueueDrawer = false}) async {
     if (playlist.isEmpty || currentItem == null) return;
     final idx = playlist.indexWhere((e) => e.path == currentItem!.path);
     if (idx >= 0 && idx + 1 < playlist.length) {
-      await openMedia(playlist[idx + 1]);
+      await openMedia(
+        playlist[idx + 1],
+        fromQueueDrawer: fromQueueDrawer,
+      );
     }
   }
 
-  Future<void> playPrevious() async {
+  Future<void> playPrevious({bool fromQueueDrawer = false}) async {
     if (playlist.isEmpty || currentItem == null) return;
     final idx = playlist.indexWhere((e) => e.path == currentItem!.path);
     if (idx > 0) {
-      await openMedia(playlist[idx - 1]);
+      await openMedia(
+        playlist[idx - 1],
+        fromQueueDrawer: fromQueueDrawer,
+      );
     }
   }
 
@@ -1440,6 +1539,7 @@ class AuraPlayerController extends ChangeNotifier {
 
   Future<void> removeFromPlaylist(MediaItem item) async {
     playlist.removeWhere((e) => e.path == item.path);
+    _pruneMissingMediaPaths();
     await _storage.removePlaylistItem(item.path);
     notifyListeners();
   }
@@ -1447,6 +1547,7 @@ class AuraPlayerController extends ChangeNotifier {
   Future<void> clearPlaylist() async {
     if (playlist.isEmpty) return;
     playlist.clear();
+    _pruneMissingMediaPaths();
     await _storage.clearPlaylist();
     notifyListeners();
   }
@@ -1455,6 +1556,7 @@ class AuraPlayerController extends ChangeNotifier {
     if (history.isEmpty && _historyByPath.isEmpty) return;
     history.clear();
     _historyByPath.clear();
+    _pruneMissingMediaPaths();
     await _storage.clearHistory();
     notifyListeners();
   }
@@ -1550,6 +1652,7 @@ class AuraPlayerController extends ChangeNotifier {
     hasActiveMediaNotifier.dispose();
     statsOverlayVisible.dispose();
     performanceStats.dispose();
+    missingMediaNoticeNotifier.dispose();
     super.dispose();
   }
 }

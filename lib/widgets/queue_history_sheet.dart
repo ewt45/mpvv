@@ -200,6 +200,9 @@ class QueueHistorySheet extends StatelessWidget {
                         itemBuilder: (_, idx) {
                           final item = c.playlist[idx];
                           final active = item.path == c.currentItem?.path;
+                          final isMissing = c.isMediaMissing(item.path);
+                          final dimmedColor =
+                              cs.onSurface.withValues(alpha: 0.42);
                           return ListTile(
                             selected: active,
                             selectedTileColor: cs.primaryContainer.withValues(
@@ -209,25 +212,50 @@ class QueueHistorySheet extends StatelessWidget {
                               item.kind == MediaKind.audio
                                   ? Icons.music_note
                                   : Icons.movie_outlined,
-                              color: active ? cs.primary : null,
+                              color: isMissing
+                                  ? cs.onSurface.withValues(alpha: 0.38)
+                                  : (active ? cs.primary : null),
                             ),
                             title: Text(
                               item.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: isMissing
+                                  ? TextStyle(
+                                      color: dimmedColor,
+                                      decoration: TextDecoration.lineThrough,
+                                      decorationColor:
+                                          cs.onSurface.withValues(alpha: 0.48),
+                                    )
+                                  : null,
                             ),
                             subtitle: Text(
                               item.folderPath,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: isMissing
+                                        ? cs.onSurface.withValues(alpha: 0.38)
+                                        : null,
+                                  ),
                             ),
                             trailing: IconButton(
                               tooltip: '从队列移除',
                               icon: const Icon(Icons.delete_outline, size: 18),
                               onPressed: () => c.removeFromPlaylist(item),
                             ),
-                            onTap: () => c.openMedia(item),
+                            onTap: () async {
+                              final opened = await c.openMedia(
+                                item,
+                                fromQueueDrawer: true,
+                              );
+                              if (opened) {
+                                onMediaOpened();
+                              }
+                            },
                           );
                         },
                       ))
@@ -245,6 +273,9 @@ class QueueHistorySheet extends StatelessWidget {
                               .toString()
                               .padLeft(2, '0');
                           final active = item.path == c.currentItem?.path;
+                          final isMissing = c.isMediaMissing(item.path);
+                          final dimmedColor =
+                              cs.onSurface.withValues(alpha: 0.42);
                           return ListTile(
                             selected: active,
                             selectedTileColor: cs.primaryContainer.withValues(
@@ -252,18 +283,47 @@ class QueueHistorySheet extends StatelessWidget {
                             ),
                             leading: Icon(
                               Icons.history,
-                              color: active ? cs.primary : null,
+                              color: isMissing
+                                  ? cs.onSurface.withValues(alpha: 0.38)
+                                  : (active ? cs.primary : null),
                             ),
                             title: Text(
                               item.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: isMissing
+                                  ? TextStyle(
+                                      color: dimmedColor,
+                                      decoration: TextDecoration.lineThrough,
+                                      decorationColor:
+                                          cs.onSurface.withValues(alpha: 0.48),
+                                    )
+                                  : null,
                             ),
-                            subtitle: Text('断点续播位置: $posMin:$posSec'),
-                            trailing: const Icon(Icons.play_arrow_rounded),
-                            onTap: () {
-                              c.openMedia(item, resume: true);
-                              onMediaOpened();
+                            subtitle: Text(
+                              '断点续播位置: $posMin:$posSec',
+                              style: isMissing
+                                  ? TextStyle(
+                                      color:
+                                          cs.onSurface.withValues(alpha: 0.38),
+                                    )
+                                  : null,
+                            ),
+                            trailing: Icon(
+                              Icons.play_arrow_rounded,
+                              color: isMissing
+                                  ? cs.onSurface.withValues(alpha: 0.38)
+                                  : null,
+                            ),
+                            onTap: () async {
+                              final opened = await c.openMedia(
+                                item,
+                                resume: true,
+                                fromQueueDrawer: true,
+                              );
+                              if (opened) {
+                                onMediaOpened();
+                              }
                             },
                           );
                         },

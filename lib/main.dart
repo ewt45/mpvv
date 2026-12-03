@@ -12,7 +12,7 @@ import 'controllers/player_controller.dart';
 import 'screens/home_screen.dart';
 import 'services/audio_handler.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
@@ -41,11 +41,21 @@ Future<void> main() async {
   final (initialLightDynamic, initialDarkDynamic) =
       await _resolveInitialDynamicSchemes();
 
+  String? initialMediaPath;
+  for (final arg in args) {
+    final trimmed = arg.trim();
+    if (trimmed.isNotEmpty && !trimmed.startsWith('-')) {
+      initialMediaPath = trimmed;
+      break;
+    }
+  }
+
   runApp(
     AuraMpvApp(
       controller: controller,
       initialLightDynamic: initialLightDynamic,
       initialDarkDynamic: initialDarkDynamic,
+      initialMediaPath: initialMediaPath,
     ),
   );
 }
@@ -90,12 +100,14 @@ class AuraMpvApp extends StatefulWidget {
   final AuraPlayerController controller;
   final ColorScheme? initialLightDynamic;
   final ColorScheme? initialDarkDynamic;
+  final String? initialMediaPath;
 
   const AuraMpvApp({
     super.key,
     required this.controller,
     this.initialLightDynamic,
     this.initialDarkDynamic,
+    this.initialMediaPath,
   });
 
   @override
@@ -169,7 +181,10 @@ class _AuraMpvAppState extends State<AuraMpvApp> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<(int, bool)>(
       valueListenable: widget.controller.themeConfigNotifier,
-      child: HomeScreen(controller: widget.controller),
+      child: HomeScreen(
+        controller: widget.controller,
+        initialMediaPath: widget.initialMediaPath,
+      ),
       builder: (context, themeCfg, homeChild) {
         final (seedValue, useDarkTheme) = themeCfg;
         final seed = Color(seedValue);
