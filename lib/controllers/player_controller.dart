@@ -1320,12 +1320,7 @@ class AuraPlayerController extends ChangeNotifier {
     try {
       final baseName = p.basenameWithoutExtension(item.path);
       final ts = DateTime.now().millisecondsSinceEpoch;
-      final ext = switch (clipFormat) {
-        ClipExportFormat.losslessCopy => 'mkv',
-        ClipExportFormat.encode => 'mkv',
-        ClipExportFormat.gif => 'gif',
-        ClipExportFormat.avif => 'avif',
-      };
+      final ext = clipFormat.fileExtension;
       final outputPath = p.join(exportDir.path, '${baseName}_clip_$ts.$ext');
 
       final targetW = (clipTargetWidth != null && clipTargetWidth! > 0)

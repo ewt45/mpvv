@@ -505,12 +505,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
             : '媒体同目录';
         final targetDir = c.customExportDir ?? defaultDir;
 
-        final ext = switch (c.clipFormat) {
-          ClipExportFormat.losslessCopy => 'mkv',
-          ClipExportFormat.encode => 'mkv',
-          ClipExportFormat.gif => 'gif',
-          ClipExportFormat.avif => 'avif',
-        };
+        final ext = c.clipFormat.fileExtension;
 
         final srcW = c.videoParams.w;
         final srcH = c.videoParams.h;
@@ -1051,8 +1046,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                             );
                           },
                         ),
-                        if (c.clipFormat == ClipExportFormat.encode ||
-                            c.clipFormat == ClipExportFormat.avif) ...[
+                        if (c.clipFormat.supportsQualityTuning) ...[
                           const SizedBox(height: 14),
                           Text(
                             'CRF 质量因子: ${c.clipCrf} (越小画质越高)',

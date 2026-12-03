@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:aurampv_ffmpeg/aurampv_ffmpeg.dart';
-import '../models/media_models.dart';
 
 class ExportCancelledException implements Exception {
   const ExportCancelledException();
@@ -169,15 +168,6 @@ class FfmpegService {
     return 'ffmpeg $args';
   }
 
-  static int _mapFormatCode(ClipExportFormat format) {
-    return switch (format) {
-      ClipExportFormat.losslessCopy => AurampvExportFormatCode.losslessCopy,
-      ClipExportFormat.encode => AurampvExportFormatCode.compress,
-      ClipExportFormat.gif => AurampvExportFormatCode.gif,
-      ClipExportFormat.avif => AurampvExportFormatCode.avif,
-    };
-  }
-
   Future<void> cancelExport() {
     return _ffi.cancelExport();
   }
@@ -186,27 +176,8 @@ class FfmpegService {
     ClipExportRequest req, {
     required void Function(double progress, String logLine) onProgress,
   }) async {
-    final job = AurampvClipJob(
-      inputPath: req.inputPath,
-      outputPath: req.outputPath,
-      startUs: req.start.inMicroseconds,
-      endUs: req.end.inMicroseconds,
-      formatCode: _mapFormatCode(req.format),
-      targetWidth: req.targetWidth,
-      targetHeight: req.targetHeight,
-      cropTop: req.crop.top,
-      cropBottom: req.crop.bottom,
-      cropLeft: req.crop.left,
-      cropRight: req.crop.right,
-      sourceWidth: req.sourceWidth,
-      sourceHeight: req.sourceHeight,
-      crf: req.crf,
-      preset: req.preset,
-      videoEncThreads: req.videoEncThreads,
-    );
-
     try {
-      await _ffi.exportClip(job, onProgress: onProgress);
+      await _ffi.exportClip(req, onProgress: onProgress);
     } on AurampvCancelledException {
       throw const ExportCancelledException();
     }

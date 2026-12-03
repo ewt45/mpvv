@@ -7,13 +7,113 @@ import 'package:ffi/ffi.dart';
 
 import 'aurampv_ffmpeg_bindings_generated.dart' as bindings;
 
-abstract final class AurampvExportFormatCode {
-  static const int losslessCopy =
-      bindings.AurampvExportFormat.AURAMPV_FORMAT_LOSSLESS_COPY;
-  static const int compress =
-      bindings.AurampvExportFormat.AURAMPV_FORMAT_COMPRESS;
-  static const int gif = bindings.AurampvExportFormat.AURAMPV_FORMAT_GIF;
-  static const int avif = bindings.AurampvExportFormat.AURAMPV_FORMAT_AVIF;
+enum ClipExportFormat {
+  losslessCopy,
+  encode,
+  gif,
+  avif;
+
+  int get nativeCode => switch (this) {
+        ClipExportFormat.losslessCopy =>
+          bindings.AurampvExportFormat.AURAMPV_FORMAT_LOSSLESS_COPY,
+        ClipExportFormat.encode =>
+          bindings.AurampvExportFormat.AURAMPV_FORMAT_COMPRESS,
+        ClipExportFormat.gif => bindings.AurampvExportFormat.AURAMPV_FORMAT_GIF,
+        ClipExportFormat.avif =>
+          bindings.AurampvExportFormat.AURAMPV_FORMAT_AVIF,
+      };
+
+  String get fileExtension => switch (this) {
+        ClipExportFormat.losslessCopy => 'mkv',
+        ClipExportFormat.encode => 'mkv',
+        ClipExportFormat.gif => 'gif',
+        ClipExportFormat.avif => 'avif',
+      };
+
+  bool get supportsTransform => this != ClipExportFormat.losslessCopy;
+
+  bool get supportsQualityTuning =>
+      this == ClipExportFormat.encode || this == ClipExportFormat.avif;
+}
+
+class ClipCropInsets {
+  final int top;
+  final int bottom;
+  final int left;
+  final int right;
+
+  const ClipCropInsets({
+    this.top = 0,
+    this.bottom = 0,
+    this.left = 0,
+    this.right = 0,
+  });
+
+  bool get isEmpty => top <= 0 && bottom <= 0 && left <= 0 && right <= 0;
+  bool get hasCrop => !isEmpty;
+
+  ClipCropInsets copyWith({
+    int? top,
+    int? bottom,
+    int? left,
+    int? right,
+  }) {
+    final safeTop = top ?? this.top;
+    final safeBottom = bottom ?? this.bottom;
+    final safeLeft = left ?? this.left;
+    final safeRight = right ?? this.right;
+    return ClipCropInsets(
+      top: safeTop < 0 ? 0 : safeTop,
+      bottom: safeBottom < 0 ? 0 : safeBottom,
+      left: safeLeft < 0 ? 0 : safeLeft,
+      right: safeRight < 0 ? 0 : safeRight,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ClipCropInsets &&
+        other.top == top &&
+        other.bottom == bottom &&
+        other.left == left &&
+        other.right == right;
+  }
+
+  @override
+  int get hashCode => Object.hash(top, bottom, left, right);
+}
+
+class ClipExportRequest {
+  final String inputPath;
+  final String outputPath;
+  final Duration start;
+  final Duration end;
+  final ClipExportFormat format;
+  final int targetWidth;
+  final int targetHeight;
+  final ClipCropInsets crop;
+  final int sourceWidth;
+  final int sourceHeight;
+  final int crf;
+  final int preset;
+  final int videoEncThreads;
+
+  const ClipExportRequest({
+    required this.inputPath,
+    required this.outputPath,
+    required this.start,
+    required this.end,
+    required this.format,
+    required this.targetWidth,
+    required this.targetHeight,
+    this.crop = const ClipCropInsets(),
+    required this.sourceWidth,
+    required this.sourceHeight,
+    this.crf = 28,
+    this.preset = 6,
+    this.videoEncThreads = 0,
+  });
 }
 
 abstract final class AurampvTaskStateCode {
@@ -25,44 +125,6 @@ abstract final class AurampvTaskStateCode {
   static const int error = bindings.AurampvTaskState.AURAMPV_STATE_ERROR;
 }
 
-class AurampvClipJob {
-  final String inputPath;
-  final String outputPath;
-  final int startUs;
-  final int endUs;
-  final int formatCode;
-  final int targetWidth;
-  final int targetHeight;
-  final int cropTop;
-  final int cropBottom;
-  final int cropLeft;
-  final int cropRight;
-  final int sourceWidth;
-  final int sourceHeight;
-  final int crf;
-  final int preset;
-  final int videoEncThreads;
-
-  const AurampvClipJob({
-    required this.inputPath,
-    required this.outputPath,
-    required this.startUs,
-    required this.endUs,
-    required this.formatCode,
-    required this.targetWidth,
-    required this.targetHeight,
-    required this.cropTop,
-    required this.cropBottom,
-    required this.cropLeft,
-    required this.cropRight,
-    required this.sourceWidth,
-    required this.sourceHeight,
-    required this.crf,
-    this.preset = 6,
-    this.videoEncThreads = 0,
-  });
-}
-
 class AurampvCancelledException implements Exception {
   const AurampvCancelledException();
 
@@ -70,30 +132,30 @@ class AurampvCancelledException implements Exception {
   String toString() => '已手动中止导出';
 }
 
-int _executeInWorkerIsolate(int taskAddress, AurampvClipJob job) {
+int _executeInWorkerIsolate(int taskAddress, ClipExportRequest req) {
   final taskPtr = Pointer<bindings.AurampvFfmpegTask>.fromAddress(taskAddress);
-  final inputPtr = job.inputPath.toNativeUtf8();
-  final outputPtr = job.outputPath.toNativeUtf8();
+  final inputPtr = req.inputPath.toNativeUtf8();
+  final outputPtr = req.outputPath.toNativeUtf8();
   final paramsPtr = calloc<bindings.AurampvClipParams>();
 
   try {
     paramsPtr.ref
       ..input_path = inputPtr.cast<Char>()
       ..output_path = outputPtr.cast<Char>()
-      ..start_us = job.startUs
-      ..end_us = job.endUs
-      ..format = job.formatCode
-      ..target_width = job.targetWidth
-      ..target_height = job.targetHeight
-      ..crop_top = job.cropTop
-      ..crop_bottom = job.cropBottom
-      ..crop_left = job.cropLeft
-      ..crop_right = job.cropRight
-      ..source_width = job.sourceWidth
-      ..source_height = job.sourceHeight
-      ..crf = job.crf
-      ..preset = job.preset
-      ..video_enc_threads = job.videoEncThreads;
+      ..start_us = req.start.inMicroseconds
+      ..end_us = req.end.inMicroseconds
+      ..format = req.format.nativeCode
+      ..target_width = req.targetWidth
+      ..target_height = req.targetHeight
+      ..crop_top = req.crop.top
+      ..crop_bottom = req.crop.bottom
+      ..crop_left = req.crop.left
+      ..crop_right = req.crop.right
+      ..source_width = req.sourceWidth
+      ..source_height = req.sourceHeight
+      ..crf = req.crf
+      ..preset = req.preset
+      ..video_enc_threads = req.videoEncThreads;
 
     return bindings.aurampv_ffmpeg_execute(taskPtr, paramsPtr);
   } finally {
@@ -103,8 +165,8 @@ int _executeInWorkerIsolate(int taskAddress, AurampvClipJob job) {
   }
 }
 
-Future<int> _runWorkerIsolate(int taskAddress, AurampvClipJob job) {
-  return Isolate.run(() => _executeInWorkerIsolate(taskAddress, job));
+Future<int> _runWorkerIsolate(int taskAddress, ClipExportRequest req) {
+  return Isolate.run(() => _executeInWorkerIsolate(taskAddress, req));
 }
 
 class AurampvFfmpeg {
@@ -139,7 +201,8 @@ class AurampvFfmpeg {
   }
 
   String _readTaskString(
-    int Function(Pointer<bindings.AurampvFfmpegTask>, Pointer<Char>, int) reader,
+    int Function(Pointer<bindings.AurampvFfmpegTask>, Pointer<Char>, int)
+        reader,
     Pointer<bindings.AurampvFfmpegTask> task,
     int capacity,
   ) {
@@ -154,7 +217,7 @@ class AurampvFfmpeg {
   }
 
   Future<void> exportClip(
-    AurampvClipJob job, {
+    ClipExportRequest req, {
     required void Function(double progress, String logLine) onProgress,
   }) async {
     final task = bindings.aurampv_ffmpeg_create_task();
@@ -187,19 +250,19 @@ class AurampvFfmpeg {
     });
 
     try {
-      final rc = await _runWorkerIsolate(task.address, job);
+      final rc = await _runWorkerIsolate(task.address, req);
       pollTimer.cancel();
 
       final finalState = bindings.aurampv_ffmpeg_get_state(task);
       if (_cancelRequested ||
           rc == -2 ||
           finalState == AurampvTaskStateCode.cancelled) {
-        await _deletePartialOutput(job.outputPath);
+        await _deletePartialOutput(req.outputPath);
         throw const AurampvCancelledException();
       }
 
       if (rc != 0 || finalState != AurampvTaskStateCode.done) {
-        await _deletePartialOutput(job.outputPath);
+        await _deletePartialOutput(req.outputPath);
         final errDetail = _readTaskString(
           bindings.aurampv_ffmpeg_copy_error,
           task,
@@ -212,7 +275,7 @@ class AurampvFfmpeg {
         );
       }
 
-      onProgress(1.0, '导出完成: ${job.outputPath}');
+      onProgress(1.0, '导出完成: ${req.outputPath}');
     } finally {
       pollTimer.cancel();
       if (_activeTask == task) {
