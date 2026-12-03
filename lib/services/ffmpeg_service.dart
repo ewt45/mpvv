@@ -47,15 +47,19 @@ class FfmpegService {
       }
     }
 
-    var outW = req.targetWidth > 0 ? req.targetWidth : baseW;
-    var outH = req.targetHeight > 0 ? req.targetHeight : baseH;
-    if (requireEven) {
-      if (outW.isOdd) outW = outW > 2 ? outW - 1 : 2;
-      if (outH.isOdd) outH = outH > 2 ? outH - 1 : 2;
-    }
-
-    if (outW != baseW || outH != baseH) {
-      filters.add('scale=$outW:$outH:flags=lanczos');
+    final tw = req.targetWidth;
+    final th = req.targetHeight;
+    final bothAuto = tw == -2 && th == -2;
+    if (!bothAuto && (tw > 0 || tw == -2) && (th > 0 || th == -2)) {
+      var outW = tw;
+      var outH = th;
+      if (requireEven) {
+        if (outW > 1 && outW.isOdd) outW -= 1;
+        if (outH > 1 && outH.isOdd) outH -= 1;
+      }
+      if (outW != baseW || outH != baseH) {
+        filters.add('scale=$outW:$outH:flags=lanczos');
+      }
     }
 
     return filters;

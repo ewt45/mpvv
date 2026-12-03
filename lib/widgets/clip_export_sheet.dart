@@ -37,10 +37,8 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   bool _copiedExportLog = false;
   bool _suppressWidthListener = false;
   bool _suppressHeightListener = false;
-  bool _widthValid = false;
-  bool _heightValid = false;
-  int? _lastSyncedWidth;
-  int? _lastSyncedHeight;
+  late int _lastSyncedWidth;
+  late int _lastSyncedHeight;
 
   @override
   void initState() {
@@ -58,18 +56,14 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     _rightCtrl = TextEditingController(
       text: c.clipCrop.right > 0 ? c.clipCrop.right.toString() : '',
     );
-    final initW = c.clipTargetWidth ?? c.videoParams.w;
-    final initH = c.clipTargetHeight ?? c.videoParams.h;
-    _lastSyncedWidth = initW;
-    _lastSyncedHeight = initH;
+    _lastSyncedWidth = c.clipTargetWidth;
+    _lastSyncedHeight = c.clipTargetHeight;
     _widthCtrl = TextEditingController(
-      text: (initW != null && initW > 0) ? initW.toString() : '',
+      text: _dimensionText(c.clipTargetWidth),
     );
     _heightCtrl = TextEditingController(
-      text: (initH != null && initH > 0) ? initH.toString() : '',
+      text: _dimensionText(c.clipTargetHeight),
     );
-    _widthValid = _isPositiveIntText(_widthCtrl);
-    _heightValid = _isPositiveIntText(_heightCtrl);
     _widthCtrl.addListener(_onWidthTextChanged);
     _heightCtrl.addListener(_onHeightTextChanged);
   }
@@ -120,30 +114,20 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     }
   }
 
-  double? _computeCurrentRatio(AuraPlayerController c) {
-    final w = c.clipTargetWidth ?? c.videoParams.w;
-    final h = c.clipTargetHeight ?? c.videoParams.h;
-    if (w != null && w > 0 && h != null && h > 0) {
-      return w / h;
-    }
-    return null;
-  }
+  static String _dimensionText(int value) => value == -2 ? '' : value.toString();
 
-  bool _isPositiveIntText(TextEditingController ctrl) {
-    final v = int.tryParse(ctrl.text.trim());
-    return v != null && v > 0;
-  }
+  static bool _isValidDimValue(int value) => value == -2 || value > 0;
 
-  void _refreshDimensionValidity({bool rebuild = true}) {
-    final nextW = _isPositiveIntText(_widthCtrl);
-    final nextH = _isPositiveIntText(_heightCtrl);
-    if (nextW != _widthValid || nextH != _heightValid) {
-      _widthValid = nextW;
-      _heightValid = nextH;
-      if (rebuild && mounted) {
-        setState(() {});
-      }
+  static String _formatDimensionSummary(int w, int h) {
+    if (!_isValidDimValue(w) || !_isValidDimValue(h)) {
+      return '输出宽高';
     }
+    if (w == -2 && h == -2) {
+      return '输出宽高 · 保持不变';
+    }
+    final wLabel = w == -2 ? '自动' : '$w';
+    final hLabel = h == -2 ? '自动' : '$h';
+    return '输出宽高 · $wLabel×$hLabel (px)';
   }
 
   void _onWidthTextChanged() {
@@ -153,12 +137,14 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     if (digits != raw) {
       _setDimensionTextSilently(_widthCtrl, digits, isWidth: true);
     }
-    final parsed = digits.isEmpty ? null : int.tryParse(digits);
+    final nextVal = digits.isEmpty ? -2 : (int.tryParse(digits) ?? 0);
+    final normalized = nextVal == -2
+        ? -2
+        : (nextVal <= 0 ? 0 : nextVal.clamp(1, 16384).toInt());
     final c = widget.controller;
-    if (parsed != null && parsed > 0 && parsed != c.clipTargetWidth) {
-      _applyWidthChange(c, parsed);
+    if (normalized != c.clipTargetWidth) {
+      _applyWidthChange(c, normalized);
     }
-    _refreshDimensionValidity();
   }
 
   void _onHeightTextChanged() {
@@ -168,27 +154,22 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     if (digits != raw) {
       _setDimensionTextSilently(_heightCtrl, digits, isWidth: false);
     }
-    final parsed = digits.isEmpty ? null : int.tryParse(digits);
+    final nextVal = digits.isEmpty ? -2 : (int.tryParse(digits) ?? 0);
+    final normalized = nextVal == -2
+        ? -2
+        : (nextVal <= 0 ? 0 : nextVal.clamp(1, 16384).toInt());
     final c = widget.controller;
-    if (parsed != null && parsed > 0 && parsed != c.clipTargetHeight) {
-      _applyHeightChange(c, parsed);
+    if (normalized != c.clipTargetHeight) {
+      _applyHeightChange(c, normalized);
     }
-    _refreshDimensionValidity();
   }
 
   void _applyWidthChange(AuraPlayerController c, int newWidth) {
-    if (newWidth <= 0) return;
-    final ratio = _computeCurrentRatio(c);
-    if (c.clipAspectLinked && ratio != null && ratio > 0) {
-      final newHeight = (newWidth / ratio).round().clamp(1, 16384).toInt();
+    if (c.clipAspectLinked) {
       _lastSyncedWidth = newWidth;
-      _lastSyncedHeight = newHeight;
-      _setDimensionTextSilently(
-        _heightCtrl,
-        newHeight.toString(),
-        isWidth: false,
-      );
-      c.setClipTargetDimensions(newWidth, newHeight);
+      _lastSyncedHeight = -2;
+      _setDimensionTextSilently(_heightCtrl, '', isWidth: false);
+      c.setClipTargetDimensions(newWidth, -2);
     } else {
       _lastSyncedWidth = newWidth;
       c.setClipTargetWidth(newWidth);
@@ -196,18 +177,11 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   }
 
   void _applyHeightChange(AuraPlayerController c, int newHeight) {
-    if (newHeight <= 0) return;
-    final ratio = _computeCurrentRatio(c);
-    if (c.clipAspectLinked && ratio != null && ratio > 0) {
-      final newWidth = (newHeight * ratio).round().clamp(1, 16384).toInt();
-      _lastSyncedWidth = newWidth;
+    if (c.clipAspectLinked) {
+      _lastSyncedWidth = -2;
       _lastSyncedHeight = newHeight;
-      _setDimensionTextSilently(
-        _widthCtrl,
-        newWidth.toString(),
-        isWidth: true,
-      );
-      c.setClipTargetDimensions(newWidth, newHeight);
+      _setDimensionTextSilently(_widthCtrl, '', isWidth: true);
+      c.setClipTargetDimensions(-2, newHeight);
     } else {
       _lastSyncedHeight = newHeight;
       c.setClipTargetHeight(newHeight);
@@ -215,17 +189,23 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   }
 
   void _onWidthPresetSelected(AuraPlayerController c, int? selected) {
-    if (selected == null || selected <= 0) return;
+    if (selected == null) return;
+    _setDimensionTextSilently(
+      _widthCtrl,
+      _dimensionText(selected),
+      isWidth: true,
+    );
     _applyWidthChange(c, selected);
-    _setDimensionTextSilently(_widthCtrl, selected.toString(), isWidth: true);
-    _refreshDimensionValidity();
   }
 
   void _onHeightPresetSelected(AuraPlayerController c, int? selected) {
-    if (selected == null || selected <= 0) return;
+    if (selected == null) return;
+    _setDimensionTextSilently(
+      _heightCtrl,
+      _dimensionText(selected),
+      isWidth: false,
+    );
     _applyHeightChange(c, selected);
-    _setDimensionTextSilently(_heightCtrl, selected.toString(), isWidth: false);
-    _refreshDimensionValidity();
   }
 
   void _syncExternalValues(AuraPlayerController c) {
@@ -233,16 +213,8 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     _syncIntController(_bottomCtrl, c.clipCrop.bottom);
     _syncIntController(_leftCtrl, c.clipCrop.left);
     _syncIntController(_rightCtrl, c.clipCrop.right);
-    _syncDimensionController(
-      _widthCtrl,
-      c.clipTargetWidth ?? c.videoParams.w,
-      isWidth: true,
-    );
-    _syncDimensionController(
-      _heightCtrl,
-      c.clipTargetHeight ?? c.videoParams.h,
-      isWidth: false,
-    );
+    _syncDimensionController(_widthCtrl, c.clipTargetWidth, isWidth: true);
+    _syncDimensionController(_heightCtrl, c.clipTargetHeight, isWidth: false);
   }
 
   void _syncIntController(TextEditingController ctrl, int modelValue) {
@@ -254,7 +226,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
 
   void _syncDimensionController(
     TextEditingController ctrl,
-    int? modelValue, {
+    int modelValue, {
     required bool isWidth,
   }) {
     final lastSynced = isWidth ? _lastSyncedWidth : _lastSyncedHeight;
@@ -264,11 +236,11 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     } else {
       _lastSyncedHeight = modelValue;
     }
-    final targetText = (modelValue != null && modelValue > 0)
-        ? modelValue.toString()
-        : '';
-    _setDimensionTextSilently(ctrl, targetText, isWidth: isWidth);
-    _refreshDimensionValidity(rebuild: false);
+    _setDimensionTextSilently(
+      ctrl,
+      _dimensionText(modelValue),
+      isWidth: isWidth,
+    );
   }
 
   void _updateCropMargin(
@@ -543,18 +515,14 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
           );
         }
 
-        final targetW = (c.clipTargetWidth != null && c.clipTargetWidth! > 0)
-            ? c.clipTargetWidth!
-            : srcW;
-        final targetH = (c.clipTargetHeight != null && c.clipTargetHeight! > 0)
-            ? c.clipTargetHeight!
-            : srcH;
-        final isOriginalDimensions = targetW == srcW && targetH == srcH;
+        final targetW = c.clipTargetWidth;
+        final targetH = c.clipTargetHeight;
+        final validDimensions =
+            _isValidDimValue(targetW) && _isValidDimValue(targetH);
 
         final remainingCropW = srcW - c.clipCrop.left - c.clipCrop.right;
         final remainingCropH = srcH - c.clipCrop.top - c.clipCrop.bottom;
         final validCrop = remainingCropW > 0 && remainingCropH > 0;
-        final validDimensions = _widthValid && _heightValid;
         final isExportValid =
             validRange && (isLossless || (validDimensions && validCrop));
 
@@ -749,11 +717,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                         children: [
                           Expanded(
                             child: Text(
-                              !validDimensions
-                                  ? '输出宽高'
-                                  : isOriginalDimensions
-                                      ? '输出宽高 · 保持不变'
-                                      : '输出宽高 · $targetW×$targetH (px)',
+                              _formatDimensionSummary(targetW, targetH),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context)
@@ -765,23 +729,20 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                           IconButton(
                             tooltip: '清除',
                             onPressed: (!isLossless &&
-                                    (!validDimensions ||
-                                        c.clipTargetWidth != srcW ||
-                                        c.clipTargetHeight != srcH))
+                                    (targetW != -2 || targetH != -2))
                                 ? () {
-                                    _lastSyncedWidth = srcW;
-                                    _lastSyncedHeight = srcH;
+                                    _lastSyncedWidth = -2;
+                                    _lastSyncedHeight = -2;
                                     _setDimensionTextSilently(
                                       _widthCtrl,
-                                      srcW.toString(),
+                                      '',
                                       isWidth: true,
                                     );
                                     _setDimensionTextSilently(
                                       _heightCtrl,
-                                      srcH.toString(),
+                                      '',
                                       isWidth: false,
                                     );
-                                    _refreshDimensionValidity(rebuild: false);
                                     c.clearClipTargetDimensions();
                                   }
                                 : null,
@@ -801,6 +762,16 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                               requestFocusOnTap: true,
                               enableFilter: false,
                               label: const Text('宽'),
+                              hintText: '自动',
+                              inputDecorationTheme: InputDecorationTheme(
+                                border: const OutlineInputBorder(),
+                                floatingLabelBehavior:
+                                    FloatingLabelBehavior.always,
+                                hintStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
                               textStyle: const TextStyle(
                                 fontSize: 12,
                                 fontFeatures: [FontFeature.tabularFigures()],
@@ -810,16 +781,15 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                                 FilteringTextInputFormatter.digitsOnly,
                               ],
                               dropdownMenuEntries: [
-                                DropdownMenuEntry<int>(
-                                  value: srcW,
-                                  label: srcW.toString() + '（保持不变）',
+                                const DropdownMenuEntry<int>(
+                                  value: -2,
+                                  label: '自动',
                                 ),
                                 for (final preset in _widthPresets)
-                                  if (preset != srcW)
-                                    DropdownMenuEntry<int>(
-                                      value: preset,
-                                      label: preset.toString(),
-                                    ),
+                                  DropdownMenuEntry<int>(
+                                    value: preset,
+                                    label: preset.toString(),
+                                  ),
                               ],
                               onSelected: (selected) =>
                                   _onWidthPresetSelected(c, selected),
@@ -856,6 +826,16 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                               requestFocusOnTap: true,
                               enableFilter: false,
                               label: const Text('高'),
+                              hintText: '自动',
+                              inputDecorationTheme: InputDecorationTheme(
+                                border: const OutlineInputBorder(),
+                                floatingLabelBehavior:
+                                    FloatingLabelBehavior.always,
+                                hintStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
                               textStyle: const TextStyle(
                                 fontSize: 12,
                                 fontFeatures: [FontFeature.tabularFigures()],
@@ -865,16 +845,15 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                                 FilteringTextInputFormatter.digitsOnly,
                               ],
                               dropdownMenuEntries: [
-                                DropdownMenuEntry<int>(
-                                  value: srcH,
-                                  label: srcH.toString() + '（保持不变）',
+                                const DropdownMenuEntry<int>(
+                                  value: -2,
+                                  label: '自动',
                                 ),
                                 for (final preset in _heightPresets)
-                                  if (preset != srcH)
-                                    DropdownMenuEntry<int>(
-                                      value: preset,
-                                      label: preset.toString(),
-                                    ),
+                                  DropdownMenuEntry<int>(
+                                    value: preset,
+                                    label: preset.toString(),
+                                  ),
                               ],
                               onSelected: (selected) =>
                                   _onHeightPresetSelected(c, selected),
@@ -1064,7 +1043,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Preset 编码预设: ${c.clipPreset} (越大越快/更省资源)',
+                            'Preset 编码预设: ${c.clipPreset} (越小体积越小)',
                             style: Theme.of(context)
                                 .textTheme
                                 .labelLarge

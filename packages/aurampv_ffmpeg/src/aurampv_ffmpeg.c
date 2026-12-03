@@ -107,6 +107,15 @@ static int build_video_filter_spec(const AurampvClipParams* params,
   int eff_src_h = src_h > 0 ? src_h : params->source_height;
   if (eff_src_w <= 0 || eff_src_h <= 0) return -1;
 
+  int tw = params->target_width;
+  int th = params->target_height;
+  int both_auto = (tw == -2 && th == -2);
+  if (!both_auto) {
+    if ((tw <= 0 && tw != -2) || (th <= 0 && th != -2)) {
+      return -1;
+    }
+  }
+
   int base_w = eff_src_w;
   int base_h = eff_src_h;
   char chain[1024] = {0};
@@ -118,6 +127,11 @@ static int build_video_filter_spec(const AurampvClipParams* params,
     if (cropped_w <= 0 || cropped_h <= 0) {
       return -1;
     }
+    if (both_auto && (params->format == AURAMPV_FORMAT_COMPRESS ||
+                      params->format == AURAMPV_FORMAT_AVIF)) {
+      if (cropped_w > 1 && (cropped_w & 1)) cropped_w &= ~1;
+      if (cropped_h > 1 && (cropped_h & 1)) cropped_h &= ~1;
+    }
     int n = snprintf(chain + pos, sizeof(chain) - pos, "crop=%d:%d:%d:%d",
                      cropped_w, cropped_h, crop_left, crop_top);
     if (n < 0 || (size_t)n >= sizeof(chain) - pos) return -1;
@@ -126,20 +140,21 @@ static int build_video_filter_spec(const AurampvClipParams* params,
     base_h = cropped_h;
   }
 
-  int out_w = params->target_width > 0 ? params->target_width : base_w;
-  int out_h = params->target_height > 0 ? params->target_height : base_h;
-
-  if (params->format == AURAMPV_FORMAT_COMPRESS ||
-      params->format == AURAMPV_FORMAT_AVIF) {
-    if (out_w > 1 && (out_w & 1)) out_w &= ~1;
-    if (out_h > 1 && (out_h & 1)) out_h &= ~1;
-  }
-
-  if (out_w != base_w || out_h != base_h) {
-    int n = snprintf(chain + pos, sizeof(chain) - pos, "%sscale=%d:%d:flags=lanczos",
-                     pos > 0 ? "," : "", out_w, out_h);
-    if (n < 0 || (size_t)n >= sizeof(chain) - pos) return -1;
-    pos += (size_t)n;
+  if (!both_auto) {
+    int out_w = tw;
+    int out_h = th;
+    if (params->format == AURAMPV_FORMAT_COMPRESS ||
+        params->format == AURAMPV_FORMAT_AVIF) {
+      if (out_w > 1 && (out_w & 1)) out_w &= ~1;
+      if (out_h > 1 && (out_h & 1)) out_h &= ~1;
+    }
+    if (out_w != base_w || out_h != base_h) {
+      int n = snprintf(chain + pos, sizeof(chain) - pos,
+                       "%sscale=%d:%d:flags=lanczos", pos > 0 ? "," : "", out_w,
+                       out_h);
+      if (n < 0 || (size_t)n >= sizeof(chain) - pos) return -1;
+      pos += (size_t)n;
+    }
   }
 
   if (params->format == AURAMPV_FORMAT_GIF) {
