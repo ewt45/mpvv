@@ -323,6 +323,19 @@ static int execute_lossless_copy(AurampvFfmpegTask* task,
   int nb_streams = (int)in_fmt->nb_streams;
   int primary_video_idx =
       av_find_best_stream(in_fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+  if (primary_video_idx >= 0 &&
+      (in_fmt->streams[primary_video_idx]->disposition &
+       AV_DISPOSITION_ATTACHED_PIC)) {
+    primary_video_idx = -1;
+    for (int i = 0; i < nb_streams; i++) {
+      AVStream* st = in_fmt->streams[i];
+      if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+          !(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+        primary_video_idx = i;
+        break;
+      }
+    }
+  }
   int64_t duration_us = params->end_us - params->start_us;
   int64_t base_ts_us = AV_NOPTS_VALUE;
   int trailer_needed = 0;
@@ -362,6 +375,10 @@ static int execute_lossless_copy(AurampvFfmpegTask* task,
     enum AVMediaType mtype = in_st->codecpar->codec_type;
     if (mtype != AVMEDIA_TYPE_VIDEO && mtype != AVMEDIA_TYPE_AUDIO &&
         mtype != AVMEDIA_TYPE_SUBTITLE) {
+      continue;
+    }
+    if (mtype == AVMEDIA_TYPE_VIDEO &&
+        (in_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
       continue;
     }
     AVStream* out_st = avformat_new_stream(out_fmt, NULL);
