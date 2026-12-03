@@ -102,6 +102,7 @@ class QueueHistorySheet extends StatelessWidget {
   final int tabIndex;
   final ValueChanged<int> onTabChanged;
   final VoidCallback onMediaOpened;
+  final bool keepOpenOnQueueItemTap;
 
   const QueueHistorySheet({
     super.key,
@@ -109,6 +110,7 @@ class QueueHistorySheet extends StatelessWidget {
     required this.tabIndex,
     required this.onTabChanged,
     required this.onMediaOpened,
+    this.keepOpenOnQueueItemTap = false,
   });
 
   @override
@@ -252,7 +254,7 @@ class QueueHistorySheet extends StatelessWidget {
                                 item,
                                 fromQueueDrawer: true,
                               );
-                              if (opened) {
+                              if (opened && !keepOpenOnQueueItemTap) {
                                 onMediaOpened();
                               }
                             },

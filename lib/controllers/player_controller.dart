@@ -70,7 +70,7 @@ class AuraPlayerController extends ChangeNotifier {
   final ValueNotifier<bool> statsOverlayVisible = ValueNotifier<bool>(false);
   final ValueNotifier<PlayerPerformanceStats> performanceStats =
       ValueNotifier<PlayerPerformanceStats>(const PlayerPerformanceStats());
-  final ValueNotifier<({int seq, String path, bool useDialog})?>
+  final ValueNotifier<({int seq, String path, String fileName})?>
       missingMediaNoticeNotifier = ValueNotifier(null);
 
   MediaChapter? get currentChapter {
@@ -262,7 +262,9 @@ class AuraPlayerController extends ChangeNotifier {
       if (item == null || _shutdownFuture != null || _isDisposed) return;
       final localPath = _resolveLocalFilePath(item.path);
       if (localPath != null && !File(localPath).existsSync()) {
-        unawaited(_handleRuntimeMissingMedia(item.path));
+        unawaited(
+          _handleRuntimeMissingMedia(item.path, fileName: item.title),
+        );
       }
     }));
   }
@@ -292,20 +294,25 @@ class AuraPlayerController extends ChangeNotifier {
     return File(localPath).exists();
   }
 
-  void _emitMissingMediaNotice(String path, {required bool useDialog}) {
+  void _emitMissingMediaNotice(String path, {String? fileName}) {
     if (_superDisposed || _isDisposed) return;
+    final resolvedName =
+        (fileName != null && fileName.isNotEmpty) ? fileName : p.basename(path);
     missingMediaNoticeNotifier.value = (
       seq: ++_missingMediaNoticeSeq,
       path: path,
-      useDialog: useDialog,
+      fileName: resolvedName,
     );
   }
 
-  Future<void> _handleRuntimeMissingMedia(String path) async {
+  Future<void> _handleRuntimeMissingMedia(
+    String path, {
+    String? fileName,
+  }) async {
     if (_superDisposed || _isDisposed) return;
     _missingMediaPaths.add(path);
     await stopAndCloseMedia();
-    _emitMissingMediaNotice(path, useDialog: false);
+    _emitMissingMediaNotice(path, fileName: fileName);
   }
 
   void _pruneMissingMediaPaths() {
@@ -678,7 +685,7 @@ class AuraPlayerController extends ChangeNotifier {
       if (!fromQueueDrawer && currentItem != null) {
         await stopAndCloseMedia();
       }
-      _emitMissingMediaNotice(item.path, useDialog: !fromQueueDrawer);
+      _emitMissingMediaNotice(item.path, fileName: item.title);
       notifyListeners();
       return false;
     }

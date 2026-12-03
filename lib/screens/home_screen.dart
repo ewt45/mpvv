@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
@@ -34,7 +35,6 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _landingDrawerOpen = false;
   bool? _lastLandingWide;
   int _landingQueueTabIndex = 0;
-  bool _showingMissingDialog = false;
   final GlobalKey _videoStageKey = GlobalKey();
 
   @override
@@ -73,45 +73,50 @@ class _HomeScreenState extends State<HomeScreen> {
     final notice = widget.controller.missingMediaNoticeNotifier.value;
     if (!mounted || notice == null) return;
 
-    if (notice.useDialog) {
-      if (_showingMissingDialog) return;
-      _showingMissingDialog = true;
-      unawaited(
-        showDialog<void>(
-          context: context,
-          builder: (dialogCtx) => AlertDialog(
-            icon: Icon(
-              Icons.error_outline_rounded,
-              color: Theme.of(dialogCtx).colorScheme.error,
-            ),
-            title: const Text('媒体文件不存在'),
-            content: SelectableText(
-              '找不到媒体文件：\n${notice.path}',
-              style: Theme.of(dialogCtx).textTheme.bodyMedium,
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(),
-                child: const Text('确定'),
-              ),
-            ],
-          ),
-        ).whenComplete(() {
-          _showingMissingDialog = false;
-        }),
-      );
-      return;
-    }
-
+    final fileName = notice.fileName;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger == null) return;
+
+      void copyFileName() {
+        unawaited(Clipboard.setData(ClipboardData(text: fileName)));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.maybeOf(context)
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  '已复制文件名：$fileName',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                behavior: SnackBarBehavior.floating,
+                duration: const Duration(seconds: 2),
+              ),
+            );
+        });
+      }
+
       messenger
-        ?..hideCurrentSnackBar()
+        ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('媒体文件不存在'),
+          SnackBar(
             behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+            content: InkWell(
+              onTap: copyFileName,
+              child: Text(
+                '媒体文件不存在：$fileName',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            action: SnackBarAction(
+              label: '复制文件名',
+              onPressed: copyFileName,
+            ),
           ),
         );
     });

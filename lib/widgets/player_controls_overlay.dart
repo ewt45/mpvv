@@ -1078,6 +1078,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                     tabIndex: _queueTabIndex,
                     onTabChanged: (idx) => setState(() => _queueTabIndex = idx),
                     onMediaOpened: widget.onMediaOpened,
+                    keepOpenOnQueueItemTap: true,
                   ),
                 PlayerDrawerKind.settings => AppSettingsSheet(
                     controller: c,
