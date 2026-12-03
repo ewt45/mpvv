@@ -29,7 +29,7 @@ class StorageService {
 
       final db = await openDatabase(
         dbPath,
-        version: 2,
+        version: 3,
         onConfigure: (db) async {
           try {
             await db.rawQuery('PRAGMA journal_mode = WAL;');
@@ -41,6 +41,9 @@ class StorageService {
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           await _createTables(db);
+          if (oldVersion < 3) {
+            await _ensureIsMissingColumns(db);
+          }
         },
       );
 
@@ -64,7 +67,8 @@ class StorageService {
         last_played_at INTEGER,
         external_subtitle_path TEXT,
         dandan_episode_id INTEGER,
-        sort_order INTEGER NOT NULL DEFAULT 0
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        is_missing INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute('''
@@ -78,7 +82,8 @@ class StorageService {
         last_position_ms INTEGER NOT NULL DEFAULT 0,
         last_played_at INTEGER NOT NULL DEFAULT 0,
         external_subtitle_path TEXT,
-        dandan_episode_id INTEGER
+        dandan_episode_id INTEGER,
+        is_missing INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute('''
@@ -91,6 +96,18 @@ class StorageService {
         value TEXT NOT NULL
       )
     ''');
+  }
+
+  Future<void> _ensureIsMissingColumns(Database db) async {
+    for (final table in const ['playlist', 'history']) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      final hasCol = columns.any((col) => col['name'] == 'is_missing');
+      if (!hasCol) {
+        await db.execute(
+          'ALTER TABLE $table ADD COLUMN is_missing INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+    }
   }
 
   // --- Playlist (SQLite) ---
@@ -173,6 +190,25 @@ class StorageService {
     );
   }
 
+  Future<void> setMediaMissingState(String path, bool isMissing) async {
+    final db = await _getDb();
+    final value = isMissing ? 1 : 0;
+    await db.transaction((txn) async {
+      await txn.update(
+        'playlist',
+        {'is_missing': value},
+        where: 'path = ?',
+        whereArgs: [path],
+      );
+      await txn.update(
+        'history',
+        {'is_missing': value},
+        where: 'path = ?',
+        whereArgs: [path],
+      );
+    });
+  }
+
   // --- Preferences (SQLite) ---
 
   Future<MpvPreferences> loadPreferences() async {
@@ -230,6 +266,7 @@ class StorageService {
       'external_subtitle_path': item.externalSubtitlePath,
       'dandan_episode_id': item.dandanEpisodeId,
       'sort_order': sortOrder,
+      'is_missing': item.isMissing ? 1 : 0,
     };
   }
 
@@ -246,6 +283,7 @@ class StorageService {
           (item.lastPlayedAt ?? DateTime.now()).millisecondsSinceEpoch,
       'external_subtitle_path': item.externalSubtitlePath,
       'dandan_episode_id': item.dandanEpisodeId,
+      'is_missing': item.isMissing ? 1 : 0,
     };
   }
 
@@ -268,6 +306,7 @@ class StorageService {
           : null,
       externalSubtitlePath: row['external_subtitle_path'] as String?,
       dandanEpisodeId: (row['dandan_episode_id'] as num?)?.toInt(),
+      isMissing: ((row['is_missing'] as num?)?.toInt() ?? 0) != 0,
     );
   }
 }

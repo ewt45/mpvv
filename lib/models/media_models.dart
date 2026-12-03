@@ -336,6 +336,7 @@ class MediaItem {
   final DateTime? lastPlayedAt;
   final String? externalSubtitlePath;
   final int? dandanEpisodeId;
+  final bool isMissing;
 
   const MediaItem({
     required this.id,
@@ -348,6 +349,7 @@ class MediaItem {
     this.lastPlayedAt,
     this.externalSubtitlePath,
     this.dandanEpisodeId,
+    this.isMissing = false,
   });
 
   MediaItem copyWith({
@@ -356,6 +358,7 @@ class MediaItem {
     DateTime? lastPlayedAt,
     String? externalSubtitlePath,
     int? dandanEpisodeId,
+    bool? isMissing,
   }) {
     return MediaItem(
       id: id,
@@ -368,6 +371,7 @@ class MediaItem {
       lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
       externalSubtitlePath: externalSubtitlePath ?? this.externalSubtitlePath,
       dandanEpisodeId: dandanEpisodeId ?? this.dandanEpisodeId,
+      isMissing: isMissing ?? this.isMissing,
     );
   }
 
@@ -382,6 +386,7 @@ class MediaItem {
         'lastPlayedAt': lastPlayedAt?.toIso8601String(),
         'externalSubtitlePath': externalSubtitlePath,
         'dandanEpisodeId': dandanEpisodeId,
+        'isMissing': isMissing,
       };
 
   factory MediaItem.fromJson(Map<String, dynamic> json) => MediaItem(
@@ -400,6 +405,7 @@ class MediaItem {
             : null,
         externalSubtitlePath: json['externalSubtitlePath'] as String?,
         dandanEpisodeId: (json['dandanEpisodeId'] as num?)?.toInt(),
+        isMissing: json['isMissing'] as bool? ?? false,
       );
 }
 

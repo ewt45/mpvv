@@ -194,6 +194,10 @@ class AuraPlayerController extends ChangeNotifier {
     _historyByPath
       ..clear()
       ..addEntries(history.map((e) => MapEntry(e.path, e)));
+    _missingMediaPaths
+      ..clear()
+      ..addAll(playlist.where((e) => e.isMissing).map((e) => e.path))
+      ..addAll(history.where((e) => e.isMissing).map((e) => e.path));
     unawaited(applyMpvPreferences());
     unawaited(_observeMpvProperties());
 
@@ -305,12 +309,44 @@ class AuraPlayerController extends ChangeNotifier {
     );
   }
 
+  Future<void> _setMediaMissingState(String path, bool isMissing) async {
+    var anyChanged = isMissing
+        ? _missingMediaPaths.add(path)
+        : _missingMediaPaths.remove(path);
+
+    for (int i = 0; i < playlist.length; i++) {
+      if (playlist[i].path == path && playlist[i].isMissing != isMissing) {
+        playlist[i] = playlist[i].copyWith(isMissing: isMissing);
+        anyChanged = true;
+      }
+    }
+    for (int i = 0; i < history.length; i++) {
+      if (history[i].path == path && history[i].isMissing != isMissing) {
+        history[i] = history[i].copyWith(isMissing: isMissing);
+        anyChanged = true;
+      }
+    }
+    final hist = _historyByPath[path];
+    if (hist != null && hist.isMissing != isMissing) {
+      _historyByPath[path] = hist.copyWith(isMissing: isMissing);
+      anyChanged = true;
+    }
+    if (currentItem?.path == path && currentItem!.isMissing != isMissing) {
+      currentItem = currentItem!.copyWith(isMissing: isMissing);
+      anyChanged = true;
+    }
+
+    if (anyChanged) {
+      await _storage.setMediaMissingState(path, isMissing);
+    }
+  }
+
   Future<void> _handleRuntimeMissingMedia(
     String path, {
     String? fileName,
   }) async {
     if (_superDisposed || _isDisposed) return;
-    _missingMediaPaths.add(path);
+    await _setMediaMissingState(path, true);
     await stopAndCloseMedia();
     _emitMissingMediaNotice(path, fileName: fileName);
   }
@@ -568,14 +604,15 @@ class AuraPlayerController extends ChangeNotifier {
     final ext = p.extension(filePath).toLowerCase();
     final kind = _audioExts.contains(ext) ? MediaKind.audio : MediaKind.video;
     final existing = _historyByPath[filePath];
-    return existing ??
-        MediaItem(
-          id: filePath.hashCode.toString(),
-          path: filePath,
-          title: p.basename(filePath),
-          kind: kind,
-          folderPath: p.dirname(filePath),
-        );
+    return existing != null
+        ? existing.copyWith(isMissing: false)
+        : MediaItem(
+            id: filePath.hashCode.toString(),
+            path: filePath,
+            title: p.basename(filePath),
+            kind: kind,
+            folderPath: p.dirname(filePath),
+          );
   }
 
   Future<void> addItemsToPlaylist(
@@ -589,6 +626,9 @@ class AuraPlayerController extends ChangeNotifier {
         playlist.add(item);
         addedItems.add(item);
         existingPaths.add(item.path);
+      }
+      if (!item.isMissing && isMediaMissing(item.path)) {
+        await _setMediaMissingState(item.path, false);
       }
     }
     if (addedItems.isNotEmpty) {
@@ -681,7 +721,7 @@ class AuraPlayerController extends ChangeNotifier {
   }) async {
     final exists = await _checkLocalMediaExists(item.path);
     if (!exists) {
-      _missingMediaPaths.add(item.path);
+      await _setMediaMissingState(item.path, true);
       if (!fromQueueDrawer && currentItem != null) {
         await stopAndCloseMedia();
       }
@@ -689,10 +729,13 @@ class AuraPlayerController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    _missingMediaPaths.remove(item.path);
+    await _setMediaMissingState(item.path, false);
 
     await _persistCurrentPosition(force: true);
-    currentItem = item.copyWith(lastPlayedAt: DateTime.now());
+    currentItem = item.copyWith(
+      lastPlayedAt: DateTime.now(),
+      isMissing: false,
+    );
     danmakuList = [];
     danmakuStatus = null;
     clipStart = null;
