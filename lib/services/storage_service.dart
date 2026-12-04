@@ -29,7 +29,7 @@ class StorageService {
 
       final db = await openDatabase(
         dbPath,
-        version: 3,
+        version: 4,
         onConfigure: (db) async {
           try {
             await db.rawQuery('PRAGMA journal_mode = WAL;');
@@ -41,7 +41,7 @@ class StorageService {
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           await _createTables(db);
-          if (oldVersion < 3) {
+          if (oldVersion < 4) {
             await _ensureIsMissingColumns(db);
           }
         },
@@ -56,8 +56,17 @@ class StorageService {
 
   Future<void> _createTables(Database db) async {
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS playlist (
-        path TEXT PRIMARY KEY,
+      CREATE TABLE IF NOT EXISTS media_queues (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS media_queue_items (
+        queue_id TEXT NOT NULL,
+        path TEXT NOT NULL,
         id TEXT NOT NULL,
         title TEXT NOT NULL,
         kind TEXT NOT NULL,
@@ -68,8 +77,13 @@ class StorageService {
         external_subtitle_path TEXT,
         dandan_episode_id INTEGER,
         sort_order INTEGER NOT NULL DEFAULT 0,
-        is_missing INTEGER NOT NULL DEFAULT 0
+        is_missing INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (queue_id, path)
       )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_media_queue_items_order
+      ON media_queue_items (queue_id, sort_order ASC)
     ''');
     await db.execute('''
       CREATE TABLE IF NOT EXISTS history (
@@ -99,7 +113,7 @@ class StorageService {
   }
 
   Future<void> _ensureIsMissingColumns(Database db) async {
-    for (final table in const ['playlist', 'history']) {
+    for (final table in const ['media_queue_items', 'history']) {
       final columns = await db.rawQuery('PRAGMA table_info($table)');
       final hasCol = columns.any((col) => col['name'] == 'is_missing');
       if (!hasCol) {
@@ -110,43 +124,118 @@ class StorageService {
     }
   }
 
-  // --- Playlist (SQLite) ---
+  // --- Multi-Queue Persistence (SQLite, saved custom queues only) ---
 
-  Future<List<MediaItem>> loadPlaylist() async {
+  Future<List<MediaQueue>> loadSavedQueues() async {
     final db = await _getDb();
-    final rows = await db.query('playlist', orderBy: 'sort_order ASC');
-    return rows.map(_fromRow).toList();
+    final queueRows = await db.query(
+      'media_queues',
+      orderBy: 'sort_order ASC, updated_at DESC',
+    );
+    if (queueRows.isEmpty) return [];
+
+    final itemRows = await db.query(
+      'media_queue_items',
+      orderBy: 'queue_id ASC, sort_order ASC',
+    );
+    final itemsByQueueId = <String, List<MediaItem>>{};
+    for (final row in itemRows) {
+      final qid = row['queue_id'] as String?;
+      if (qid == null || qid.isEmpty) continue;
+      itemsByQueueId.putIfAbsent(qid, () => []).add(_fromRow(row));
+    }
+
+    final queues = <MediaQueue>[];
+    for (final qRow in queueRows) {
+      final id = qRow['id'] as String;
+      final name = qRow['name'] as String? ?? '未命名队列';
+      final updatedMs = (qRow['updated_at'] as num?)?.toInt() ?? 0;
+      queues.add(
+        MediaQueue(
+          id: id,
+          name: name,
+          items: itemsByQueueId[id] ?? const <MediaItem>[],
+          isTemporary: false,
+          updatedAt: updatedMs > 0
+              ? DateTime.fromMillisecondsSinceEpoch(updatedMs)
+              : DateTime.now(),
+        ),
+      );
+    }
+    return queues;
   }
 
-  Future<void> addPlaylistItems(List<MediaItem> items) async {
-    if (items.isEmpty) return;
+  Future<void> saveQueue(MediaQueue queue) async {
+    if (queue.isTemporary) return;
     final db = await _getDb();
     await db.transaction((txn) async {
-      final maxRows = await txn.rawQuery(
-        'SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM playlist',
+      final existing = await txn.query(
+        'media_queues',
+        columns: const ['sort_order'],
+        where: 'id = ?',
+        whereArgs: [queue.id],
+        limit: 1,
       );
-      final startOrder = (maxRows.first['next_order'] as num?)?.toInt() ?? 0;
+      int sortOrder;
+      if (existing.isNotEmpty) {
+        sortOrder = (existing.first['sort_order'] as num?)?.toInt() ?? 0;
+      } else {
+        final maxRows = await txn.rawQuery(
+          'SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM media_queues',
+        );
+        sortOrder = (maxRows.first['next_order'] as num?)?.toInt() ?? 0;
+      }
+
+      await txn.insert(
+        'media_queues',
+        {
+          'id': queue.id,
+          'name': queue.name,
+          'updated_at': queue.updatedAt.millisecondsSinceEpoch,
+          'sort_order': sortOrder,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      await txn.delete(
+        'media_queue_items',
+        where: 'queue_id = ?',
+        whereArgs: [queue.id],
+      );
 
       final batch = txn.batch();
-      for (int i = 0; i < items.length; i++) {
+      final seenPaths = <String>{};
+      int itemOrder = 0;
+      for (final item in queue.items) {
+        if (!seenPaths.add(item.path)) continue;
         batch.insert(
-          'playlist',
-          _toPlaylistRow(items[i], sortOrder: startOrder + i),
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          'media_queue_items',
+          _toQueueItemRow(
+            item,
+            queueId: queue.id,
+            sortOrder: itemOrder++,
+          ),
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
       await batch.commit(noResult: true);
     });
   }
 
-  Future<void> removePlaylistItem(String path) async {
+  Future<void> deleteSavedQueue(String queueId) async {
     final db = await _getDb();
-    await db.delete('playlist', where: 'path = ?', whereArgs: [path]);
-  }
-
-  Future<void> clearPlaylist() async {
-    final db = await _getDb();
-    await db.delete('playlist');
+    await db.transaction((txn) async {
+      await txn.delete(
+        'media_queue_items',
+        where: 'queue_id = ?',
+        whereArgs: [queueId],
+      );
+      await txn.delete(
+        'media_queues',
+        where: 'id = ?',
+        whereArgs: [queueId],
+      );
+    });
   }
 
   // --- History & Resume Position (SQLite) ---
@@ -195,7 +284,7 @@ class StorageService {
     final value = isMissing ? 1 : 0;
     await db.transaction((txn) async {
       await txn.update(
-        'playlist',
+        'media_queue_items',
         {'is_missing': value},
         where: 'path = ?',
         whereArgs: [path],
@@ -250,11 +339,13 @@ class StorageService {
     }
   }
 
-  Map<String, Object?> _toPlaylistRow(
+  Map<String, Object?> _toQueueItemRow(
     MediaItem item, {
+    required String queueId,
     required int sortOrder,
   }) {
     return {
+      'queue_id': queueId,
       'path': item.path,
       'id': item.id,
       'title': item.title,

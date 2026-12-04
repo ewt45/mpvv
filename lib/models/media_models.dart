@@ -14,6 +14,30 @@ enum PlayerDrawerKind { tracks, clip, queue, settings }
 
 enum ShortcutLayer { app, mpv }
 
+enum PlaybackLoopMode {
+  singleOnce,
+  singleLoop,
+  queueOnce,
+  queueLoop,
+  queueShuffle;
+
+  String get label => switch (this) {
+        PlaybackLoopMode.singleOnce => '当前文件单次',
+        PlaybackLoopMode.singleLoop => '当前文件循环',
+        PlaybackLoopMode.queueOnce => '播放队列单次',
+        PlaybackLoopMode.queueLoop => '播放队列循环',
+        PlaybackLoopMode.queueShuffle => '播放队列随机',
+      };
+
+  bool get isQueueLoopMode => switch (this) {
+        PlaybackLoopMode.queueOnce ||
+        PlaybackLoopMode.queueLoop ||
+        PlaybackLoopMode.queueShuffle =>
+          true,
+        PlaybackLoopMode.singleOnce || PlaybackLoopMode.singleLoop => false,
+      };
+}
+
 enum AppShortcutAction {
   playPause,
   seekForward,
@@ -409,6 +433,66 @@ class MediaItem {
       );
 }
 
+class MediaQueue {
+  final String id;
+  final String name;
+  final List<MediaItem> items;
+  final bool isTemporary;
+  final DateTime updatedAt;
+
+  MediaQueue({
+    required this.id,
+    required this.name,
+    List<MediaItem>? items,
+    this.isTemporary = false,
+    DateTime? updatedAt,
+  })  : items = List<MediaItem>.unmodifiable(items ?? const <MediaItem>[]),
+        updatedAt = updatedAt ?? DateTime.now();
+
+  MediaQueue copyWith({
+    String? id,
+    String? name,
+    List<MediaItem>? items,
+    bool? isTemporary,
+    DateTime? updatedAt,
+  }) {
+    return MediaQueue(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      items: items ?? this.items,
+      isTemporary: isTemporary ?? this.isTemporary,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'items': items.map((e) => e.toJson()).toList(),
+        'isTemporary': isTemporary,
+        'updatedAt': updatedAt.toIso8601String(),
+      };
+
+  factory MediaQueue.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final parsedItems = rawItems is List
+        ? rawItems
+            .whereType<Map<String, dynamic>>()
+            .map(MediaItem.fromJson)
+            .toList()
+        : <MediaItem>[];
+    return MediaQueue(
+      id: json['id'] as String? ?? 'queue_${DateTime.now().microsecondsSinceEpoch}',
+      name: json['name'] as String? ?? '未命名队列',
+      items: parsedItems,
+      isTemporary: json['isTemporary'] as bool? ?? false,
+      updatedAt: json['updatedAt'] != null
+          ? (DateTime.tryParse(json['updatedAt'] as String) ?? DateTime.now())
+          : DateTime.now(),
+    );
+  }
+}
+
 class DanmakuComment {
   final double timeSec;
   final DanmakuMode mode;
@@ -531,6 +615,8 @@ class MpvPreferences {
   final int clipPreset;
   final int? clipVideoEncThreads;
   final bool clipMoreOptionsExpanded;
+  final PlaybackLoopMode playbackLoopMode;
+  final bool pauseOnPlaybackFailure;
 
   const MpvPreferences({
     this.hwdecMode = 'auto-safe',
@@ -547,6 +633,8 @@ class MpvPreferences {
     this.clipPreset = 6,
     this.clipVideoEncThreads,
     this.clipMoreOptionsExpanded = false,
+    this.playbackLoopMode = PlaybackLoopMode.queueOnce,
+    this.pauseOnPlaybackFailure = true,
     this.rawMpvConf = '''# AuraMPV Custom mpv.conf
 # 请勿覆盖 vo 参数，media_kit 依赖内嵌纹理渲染
 hwdec=auto-safe
@@ -575,6 +663,8 @@ keep-open=yes
     int? clipPreset,
     int? clipVideoEncThreads,
     bool? clipMoreOptionsExpanded,
+    PlaybackLoopMode? playbackLoopMode,
+    bool? pauseOnPlaybackFailure,
   }) {
     return MpvPreferences(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -594,6 +684,9 @@ keep-open=yes
       clipVideoEncThreads: clipVideoEncThreads ?? this.clipVideoEncThreads,
       clipMoreOptionsExpanded:
           clipMoreOptionsExpanded ?? this.clipMoreOptionsExpanded,
+      playbackLoopMode: playbackLoopMode ?? this.playbackLoopMode,
+      pauseOnPlaybackFailure:
+          pauseOnPlaybackFailure ?? this.pauseOnPlaybackFailure,
     );
   }
 
@@ -616,6 +709,8 @@ keep-open=yes
         'clipPreset': clipPreset,
         'clipVideoEncThreads': clipVideoEncThreads,
         'clipMoreOptionsExpanded': clipMoreOptionsExpanded,
+        'playbackLoopMode': playbackLoopMode.name,
+        'pauseOnPlaybackFailure': pauseOnPlaybackFailure,
       };
 
   factory MpvPreferences.fromJsonString(String source) {
@@ -674,6 +769,12 @@ keep-open=yes
       }(),
       clipMoreOptionsExpanded:
           json['clipMoreOptionsExpanded'] as bool? ?? false,
+      playbackLoopMode: PlaybackLoopMode.values.firstWhere(
+        (e) => e.name == json['playbackLoopMode'],
+        orElse: () => PlaybackLoopMode.queueOnce,
+      ),
+      pauseOnPlaybackFailure:
+          json['pauseOnPlaybackFailure'] as bool? ?? true,
     );
   }
 }

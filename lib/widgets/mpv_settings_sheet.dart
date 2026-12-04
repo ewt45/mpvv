@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import '../controllers/player_controller.dart';
+import '../controllers/app_controller.dart';
 import '../models/media_models.dart';
 
 class MpvSettingsSheet extends StatefulWidget {
-  final AuraPlayerController controller;
+  final AuraAppController controller;
   final VoidCallback? onApplied;
   final bool includeAppPreferences;
 

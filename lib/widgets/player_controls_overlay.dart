@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../controllers/app_controller.dart';
 import '../controllers/player_controller.dart';
 import '../models/media_models.dart';
 import 'app_settings_sheet.dart';
@@ -15,6 +16,7 @@ import 'shortcut_utils.dart';
 import 'tracks_chapters_sheet.dart';
 
 class PlayerControlsOverlay extends StatefulWidget {
+  final AuraAppController appController;
   final AuraPlayerController controller;
   final bool visible;
   final ValueChanged<bool> onVisibilityChanged;
@@ -32,6 +34,7 @@ class PlayerControlsOverlay extends StatefulWidget {
 
   const PlayerControlsOverlay({
     super.key,
+    required this.appController,
     required this.controller,
     required this.visible,
     required this.onVisibilityChanged,
@@ -63,6 +66,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   final GlobalKey _moreKey = GlobalKey();
   final GlobalKey _speedKey = GlobalKey();
   final GlobalKey _volumeKey = GlobalKey();
+  final GlobalKey _loopModeKey = GlobalKey();
 
   ControlPopupKind? _activePopup;
   bool _controlsMounted = false;
@@ -138,6 +142,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
       ControlPopupKind.more => _moreKey,
       ControlPopupKind.volume => _volumeKey,
       ControlPopupKind.speed => _speedKey,
+      ControlPopupKind.loopMode => _loopModeKey,
     };
     final btnObj = key.currentContext?.findRenderObject();
     final stackObj = _stackKey.currentContext?.findRenderObject();
@@ -854,6 +859,17 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           },
           icon: const Icon(Icons.stop_rounded),
         ),
+        IconButton(
+          color: Colors.white,
+          tooltip: '全屏切换 (F)',
+          onPressed: () {
+            _closePopup();
+            widget.onToggleFullscreen();
+          },
+          icon: Icon(
+            widget.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+          ),
+        ),
       ],
     );
   }
@@ -902,15 +918,18 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           ),
         ),
         IconButton(
-          color: Colors.white,
-          tooltip: '全屏切换 (F)',
-          onPressed: () {
-            _closePopup();
-            widget.onToggleFullscreen();
-          },
-          icon: Icon(
-            widget.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+          key: _loopModeKey,
+          style: IconButton.styleFrom(
+            backgroundColor: _activePopup == ControlPopupKind.loopMode
+                ? activeBg
+                : null,
           ),
+          color: _activePopup == ControlPopupKind.loopMode
+              ? cs.primary
+              : Colors.white,
+          tooltip: '播放循环方式：${c.preferences.playbackLoopMode.label}',
+          onPressed: () => _togglePopup(ControlPopupKind.loopMode),
+          icon: const Icon(Icons.repeat_rounded),
         ),
         IconButton(
           color: c.danmakuConfig.enabled ? Colors.white : Colors.white54,
@@ -982,6 +1001,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
       ControlPopupKind.more => 224.0,
       ControlPopupKind.volume => 60.0,
       ControlPopupKind.speed => 244.0,
+      ControlPopupKind.loopMode => 192.0,
     };
     final stackW = constraints.maxWidth;
     final stackH = constraints.maxHeight;
@@ -1002,6 +1022,13 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
           rate: c.rate,
           onChanged: c.setPlaybackRate,
           onReset: () => c.setPlaybackRate(1.0),
+        ),
+      ControlPopupKind.loopMode => PlayerLoopModePopup(
+          currentMode: c.preferences.playbackLoopMode,
+          onSelected: (mode) {
+            _closePopup();
+            c.setPlaybackLoopMode(mode);
+          },
         ),
     };
 
@@ -1074,14 +1101,15 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
                     },
                   ),
                 PlayerDrawerKind.queue => QueueHistorySheet(
-                    controller: c,
+                    appController: widget.appController,
+                    playerController: c,
                     tabIndex: _queueTabIndex,
                     onTabChanged: (idx) => setState(() => _queueTabIndex = idx),
                     onMediaOpened: widget.onMediaOpened,
                     keepOpenOnQueueItemTap: true,
                   ),
                 PlayerDrawerKind.settings => AppSettingsSheet(
-                    controller: c,
+                    controller: widget.appController,
                     onApplied: widget.onCloseDrawer,
                     onRecordingShortcutChanged: (recording) {
                       if (mounted) {

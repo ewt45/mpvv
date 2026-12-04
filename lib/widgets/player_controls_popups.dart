@@ -3,7 +3,109 @@ import 'package:material_ui/material_ui.dart';
 import '../controllers/player_controller.dart';
 import '../models/media_models.dart';
 
-enum ControlPopupKind { more, volume, speed }
+enum ControlPopupKind { more, volume, speed, loopMode }
+
+IconData iconForPlaybackLoopMode(PlaybackLoopMode mode) {
+  return switch (mode) {
+    PlaybackLoopMode.singleOnce => Icons.looks_one_outlined,
+    PlaybackLoopMode.singleLoop => Icons.repeat_one_rounded,
+    PlaybackLoopMode.queueOnce => Icons.playlist_play_rounded,
+    PlaybackLoopMode.queueLoop => Icons.repeat_rounded,
+    PlaybackLoopMode.queueShuffle => Icons.shuffle_rounded,
+  };
+}
+
+class PlayerLoopModePopup extends StatelessWidget {
+  final PlaybackLoopMode currentMode;
+  final ValueChanged<PlaybackLoopMode> onSelected;
+
+  const PlayerLoopModePopup({
+    super.key,
+    required this.currentMode,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final dividerColor = Colors.white.withValues(alpha: 0.1);
+
+    return Material(
+      color: cs.surfaceContainerHigh.withValues(alpha: 0.96),
+      elevation: 10,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 192,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (int i = 0; i < PlaybackLoopMode.values.length; i++) ...[
+              if (i > 0) Divider(height: 1, color: dividerColor),
+              _LoopModeMenuItem(
+                icon: iconForPlaybackLoopMode(PlaybackLoopMode.values[i]),
+                label: PlaybackLoopMode.values[i].label,
+                selected: currentMode == PlaybackLoopMode.values[i],
+                cs: cs,
+                onTap: () => onSelected(PlaybackLoopMode.values[i]),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LoopModeMenuItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final ColorScheme cs;
+  final VoidCallback onTap;
+
+  const _LoopModeMenuItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.cs,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? cs.primary : Colors.white;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: fg),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+            if (selected) Icon(Icons.check_rounded, size: 16, color: cs.primary),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class PlayerMoreMenuPopup extends StatelessWidget {
   final AuraPlayerController controller;

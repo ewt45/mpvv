@@ -8,7 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as sqflite_ffi;
 import 'package:window_manager/window_manager.dart';
-import 'controllers/player_controller.dart';
+import 'controllers/app_controller.dart';
 import 'screens/home_screen.dart';
 import 'services/audio_handler.dart';
 
@@ -21,13 +21,13 @@ Future<void> main(List<String> args) async {
     sqflite.databaseFactory = sqflite_ffi.databaseFactoryFfi;
   }
 
-  final controller = AuraPlayerController();
+  final controller = AuraAppController();
   await controller.initialize();
 
   if (Platform.isAndroid && controller.preferences.backgroundAudioEnabled) {
     try {
       final handler = await AudioService.init(
-        builder: () => AuraAudioHandler(controller.player),
+        builder: () => AuraAudioHandler(),
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.aurampv.player.channel.audio',
           androidNotificationChannelName: 'AuraMPV 后台媒体播放',
@@ -97,7 +97,7 @@ Future<(ColorScheme?, ColorScheme?)> _resolveInitialDynamicSchemes() async {
 }
 
 class AuraMpvApp extends StatefulWidget {
-  final AuraPlayerController controller;
+  final AuraAppController controller;
   final ColorScheme? initialLightDynamic;
   final ColorScheme? initialDarkDynamic;
   final String? initialMediaPath;

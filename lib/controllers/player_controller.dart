@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -9,48 +10,23 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import '../models/media_models.dart';
-import '../services/audio_handler.dart';
 import '../services/dandanplay_service.dart';
 import '../services/ffmpeg_service.dart';
-import '../services/storage_service.dart';
+import 'app_controller.dart';
 
+/// Dedicated playback-session controller scoped to the active PlayerScreen.
+/// Created when entering playback and disposed when stopping/exiting to home.
 class AuraPlayerController extends ChangeNotifier {
-  static const _pipChannel = MethodChannel('com.aurampv.player/pip');
-  static const _videoExts = {
-    '.mp4',
-    '.mkv',
-    '.avi',
-    '.mov',
-    '.webm',
-    '.flv',
-    '.ts',
-    '.m4v',
-    '.wmv',
-  };
-  static const _audioExts = {
-    '.mp3',
-    '.flac',
-    '.aac',
-    '.ogg',
-    '.opus',
-    '.wav',
-    '.m4a',
-  };
+  final AuraAppController app;
 
   late final Player player;
   late final VideoController videoController;
 
-  final StorageService _storage = StorageService();
   final DandanplayService _dandanService = const DandanplayService();
   final FfmpegService _ffmpegService = FfmpegService();
-  AuraAudioHandler? audioHandler;
 
-  List<MediaItem> playlist = [];
-  List<MediaItem> history = [];
   MediaItem? currentItem;
-
   bool playing = false;
   final ValueNotifier<Duration> positionNotifier =
       ValueNotifier<Duration>(Duration.zero);
@@ -64,29 +40,11 @@ class AuraPlayerController extends ChangeNotifier {
   Track currentTrack = const Track();
   List<MediaChapter> chapters = [];
 
-  final ValueNotifier<(int, bool)> themeConfigNotifier =
-      ValueNotifier<(int, bool)>((0xFFC83E4D, true));
-  final ValueNotifier<bool> hasActiveMediaNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> statsOverlayVisible = ValueNotifier<bool>(false);
   final ValueNotifier<PlayerPerformanceStats> performanceStats =
       ValueNotifier<PlayerPerformanceStats>(const PlayerPerformanceStats());
-  final ValueNotifier<({int seq, String path, String fileName})?>
-      missingMediaNoticeNotifier = ValueNotifier(null);
-
-  MediaChapter? get currentChapter {
-    if (chapters.isEmpty) return null;
-    MediaChapter? active;
-    for (final ch in chapters) {
-      if (ch.start <= position) {
-        active = ch;
-      } else {
-        break;
-      }
-    }
-    return active ?? chapters.first;
-  }
-
-  MpvPreferences preferences = const MpvPreferences();
+  final ValueNotifier<({int seq, bool openQueueDrawer})?>
+      playerAlertNoticeNotifier = ValueNotifier(null);
 
   // Danmaku state
   List<DanmakuComment> danmakuList = [];
@@ -117,6 +75,36 @@ class AuraPlayerController extends ChangeNotifier {
   String? customExportDir;
   bool exportNeedsFolderPick = false;
 
+  Timer? _resumeTimer;
+  Timer? _statsTimer;
+  bool _timingsCallbackRegistered = false;
+  bool _pollingStats = false;
+  final Queue<({int tsMs, int buildUs, int rasterUs})> _frameTimingWindow =
+      Queue();
+  final List<StreamSubscription<dynamic>> _subs = [];
+
+  bool _isClosing = false;
+  bool _engineDisposed = false;
+  bool _superDisposed = false;
+
+  String? _lastPersistedPath;
+  int _lastPersistedPosMs = -1;
+  int _lastPersistedDurMs = -1;
+  String? _lastPersistedSubPath;
+
+  int _playerAlertNoticeSeq = 0;
+  int _openAttemptSeq = 0;
+  int? _handledErrorSeq;
+  bool _isOpeningMedia = false;
+  final Random _random = Random();
+  double _lastNonZeroVolume = 100.0;
+
+  MpvPreferences get preferences => app.preferences;
+  List<MediaItem> get playlist => app.playlist;
+  bool get isMuted => volume <= 0.01;
+  bool get isClosing => _isClosing;
+  bool get isDisposed => _engineDisposed || _superDisposed;
+
   int get maxVideoEncThreads =>
       Platform.numberOfProcessors > 0 ? Platform.numberOfProcessors : 4;
 
@@ -129,31 +117,30 @@ class AuraPlayerController extends ChangeNotifier {
       clipFormat != ClipExportFormat.losslessCopy &&
       clipCrop.hasCrop;
 
-  Timer? _resumeTimer;
-  Timer? _statsTimer;
-  bool _timingsCallbackRegistered = false;
-  bool _pollingStats = false;
-  final Queue<({int tsMs, int buildUs, int rasterUs})> _frameTimingWindow =
-      Queue();
-  final List<StreamSubscription<dynamic>> _subs = [];
-  Future<void>? _shutdownFuture;
-  bool _isDisposed = false;
-  bool _superDisposed = false;
-  String? _lastPersistedPath;
-  int _lastPersistedPosMs = -1;
-  int _lastPersistedDurMs = -1;
-  String? _lastPersistedSubPath;
-  final Map<String, MediaItem> _historyByPath = {};
-  final Set<String> _missingMediaPaths = {};
-  int _missingMediaNoticeSeq = 0;
-  double _lastNonZeroVolume = 100.0;
+  MediaChapter? get currentChapter {
+    if (chapters.isEmpty) return null;
+    MediaChapter? active;
+    for (final ch in chapters) {
+      if (ch.start <= position) {
+        active = ch;
+      } else {
+        break;
+      }
+    }
+    return active ?? chapters.first;
+  }
 
-  bool isMediaMissing(String path) => _missingMediaPaths.contains(path);
-  bool get isMuted => volume <= 0.01;
-  bool get isShuttingDown => _shutdownFuture != null && !_isDisposed;
-  bool get isDisposed => _isDisposed;
+  AuraPlayerController({required this.app}) {
+    final prefs = app.preferences;
+    clipFormat = prefs.clipFormat;
+    clipCrf = prefs.clipCrf.clamp(18, 42);
+    clipPreset = prefs.clipPreset.clamp(4, 10);
+    final savedThreads = prefs.clipVideoEncThreads;
+    clipVideoEncThreads = savedThreads == null
+        ? defaultVideoEncThreads
+        : (savedThreads == 0 ? 0 : savedThreads.clamp(1, maxVideoEncThreads));
+    clipMoreOptionsExpanded = prefs.clipMoreOptionsExpanded;
 
-  AuraPlayerController() {
     player = Player(
       configuration: const PlayerConfiguration(
         title: 'AuraMPV',
@@ -167,45 +154,12 @@ class AuraPlayerController extends ChangeNotifier {
       ),
     );
     _bindStreams();
-  }
-
-  void _syncStageAvailability() {
-    if (_superDisposed) return;
-    hasActiveMediaNotifier.value =
-        currentItem != null && _shutdownFuture == null && !_isDisposed;
-  }
-
-  Future<void> initialize() async {
-    preferences = await _storage.loadPreferences();
-    clipFormat = preferences.clipFormat;
-    clipCrf = preferences.clipCrf.clamp(18, 42);
-    clipPreset = preferences.clipPreset.clamp(4, 10);
-    final savedThreads = preferences.clipVideoEncThreads;
-    clipVideoEncThreads = savedThreads == null
-        ? defaultVideoEncThreads
-        : (savedThreads == 0 ? 0 : savedThreads.clamp(1, maxVideoEncThreads));
-    clipMoreOptionsExpanded = preferences.clipMoreOptionsExpanded;
-    themeConfigNotifier.value = (
-      preferences.seedColorValue,
-      preferences.useDarkTheme,
-    );
-    playlist = await _storage.loadPlaylist();
-    history = await _storage.loadHistory();
-    _historyByPath
-      ..clear()
-      ..addEntries(history.map((e) => MapEntry(e.path, e)));
-    _missingMediaPaths
-      ..clear()
-      ..addAll(playlist.where((e) => e.isMissing).map((e) => e.path))
-      ..addAll(history.where((e) => e.isMissing).map((e) => e.path));
     unawaited(applyMpvPreferences());
     unawaited(_observeMpvProperties());
 
     _resumeTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       _persistCurrentPosition();
     });
-    _syncStageAvailability();
-    notifyListeners();
   }
 
   void _bindStreams() {
@@ -215,11 +169,11 @@ class AuraPlayerController extends ChangeNotifier {
       if (wasPlaying && !v) {
         unawaited(_persistCurrentPosition(force: true));
       }
-      _syncAndroidPipState();
       notifyListeners();
     }));
 
     _subs.add(player.stream.position.listen((v) {
+      if (_superDisposed || _isClosing) return;
       positionNotifier.value = v;
       if (abLoopEnabled && clipStart != null && clipEnd != null) {
         if (v >= clipEnd! && clipEnd! > clipStart!) {
@@ -261,116 +215,85 @@ class AuraPlayerController extends ChangeNotifier {
       notifyListeners();
     }));
 
-    _subs.add(player.stream.error.listen((_) {
+    _subs.add(player.stream.completed.listen((completed) {
+      if (!completed ||
+          _isOpeningMedia ||
+          _isClosing ||
+          _engineDisposed ||
+          currentItem == null) {
+        return;
+      }
+      unawaited(_handlePlaybackCompleted());
+    }));
+
+    _subs.add(player.stream.error.listen((msg) {
       final item = currentItem;
-      if (item == null || _shutdownFuture != null || _isDisposed) return;
-      final localPath = _resolveLocalFilePath(item.path);
-      if (localPath != null && !File(localPath).existsSync()) {
+      if (item == null || _isClosing || _engineDisposed || _isOpeningMedia) {
+        return;
+      }
+      if (_handledErrorSeq == _openAttemptSeq) return;
+      final localPath = app.resolveLocalFilePath(item.path);
+      final missingOnDisk =
+          localPath != null && !File(localPath).existsSync();
+      final lowerMsg = msg.toLowerCase();
+      final looksFatal = missingOnDisk ||
+          (!playing &&
+              (lowerMsg.contains('failed to open') ||
+                  lowerMsg.contains('no such file') ||
+                  lowerMsg.contains('cannot open') ||
+                  lowerMsg.contains('error opening') ||
+                  lowerMsg.contains('unrecognized file format') ||
+                  lowerMsg.contains('loading failed')));
+      if (looksFatal) {
+        _handledErrorSeq = _openAttemptSeq;
         unawaited(
-          _handleRuntimeMissingMedia(item.path, fileName: item.title),
+          _handleRuntimePlaybackFailure(
+            item,
+            isMissingFile: missingOnDisk,
+          ),
         );
       }
     }));
   }
 
-  String? _resolveLocalFilePath(String rawPath) {
-    final trimmed = rawPath.trim();
-    if (trimmed.isEmpty) return '';
-    if (trimmed.startsWith('file://')) {
-      final uri = Uri.tryParse(trimmed);
-      if (uri != null && uri.scheme == 'file') {
-        try {
-          return uri.toFilePath(windows: Platform.isWindows);
-        } catch (_) {}
-      }
-    }
-    final schemeMatch = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):').firstMatch(trimmed);
-    if (schemeMatch != null && schemeMatch.group(1)!.length > 1) {
-      return null;
-    }
-    return trimmed;
-  }
-
-  Future<bool> _checkLocalMediaExists(String rawPath) async {
-    final localPath = _resolveLocalFilePath(rawPath);
-    if (localPath == null) return true;
-    if (localPath.isEmpty) return false;
-    return File(localPath).exists();
-  }
-
-  void _emitMissingMediaNotice(String path, {String? fileName}) {
-    if (_superDisposed || _isDisposed) return;
-    final resolvedName =
-        (fileName != null && fileName.isNotEmpty) ? fileName : p.basename(path);
-    missingMediaNoticeNotifier.value = (
-      seq: ++_missingMediaNoticeSeq,
-      path: path,
-      fileName: resolvedName,
+  void _emitPlayerAlertNotice({bool openQueueDrawer = true}) {
+    if (_superDisposed || _isClosing || _engineDisposed) return;
+    playerAlertNoticeNotifier.value = (
+      seq: ++_playerAlertNoticeSeq,
+      openQueueDrawer: openQueueDrawer,
     );
   }
 
-  Future<void> _setMediaMissingState(String path, bool isMissing) async {
-    var anyChanged = isMissing
-        ? _missingMediaPaths.add(path)
-        : _missingMediaPaths.remove(path);
-
-    for (int i = 0; i < playlist.length; i++) {
-      if (playlist[i].path == path && playlist[i].isMissing != isMissing) {
-        playlist[i] = playlist[i].copyWith(isMissing: isMissing);
-        anyChanged = true;
-      }
-    }
-    for (int i = 0; i < history.length; i++) {
-      if (history[i].path == path && history[i].isMissing != isMissing) {
-        history[i] = history[i].copyWith(isMissing: isMissing);
-        anyChanged = true;
-      }
-    }
-    final hist = _historyByPath[path];
-    if (hist != null && hist.isMissing != isMissing) {
-      _historyByPath[path] = hist.copyWith(isMissing: isMissing);
-      anyChanged = true;
-    }
-    if (currentItem?.path == path && currentItem!.isMissing != isMissing) {
-      currentItem = currentItem!.copyWith(isMissing: isMissing);
-      anyChanged = true;
-    }
-
-    if (anyChanged) {
-      await _storage.setMediaMissingState(path, isMissing);
-    }
-  }
-
-  Future<void> _handleRuntimeMissingMedia(
-    String path, {
-    String? fileName,
+  Future<void> _handleRuntimePlaybackFailure(
+    MediaItem item, {
+    required bool isMissingFile,
   }) async {
-    if (_superDisposed || _isDisposed) return;
-    await _setMediaMissingState(path, true);
-    await stopAndCloseMedia();
-    _emitMissingMediaNotice(path, fileName: fileName);
-  }
-
-  void _pruneMissingMediaPaths() {
-    if (_missingMediaPaths.isEmpty) return;
-    final activePaths = <String>{
-      ...playlist.map((e) => e.path),
-      ...history.map((e) => e.path),
-    };
-    _missingMediaPaths.removeWhere((p) => !activePaths.contains(p));
+    if (_superDisposed || _isClosing || _engineDisposed) return;
+    if (isMissingFile) {
+      await app.setMediaMissingState(item.path, true);
+    }
+    try {
+      await player.pause();
+    } catch (_) {}
+    playing = false;
+    app.emitMissingMediaNotice(item.path, fileName: item.title);
+    await _handlePlaybackFailure(
+      failedItem: item,
+      isMissingFile: isMissingFile,
+    );
   }
 
   Future<void> _observeMpvProperties() async {
     final native = player.platform;
-    if (native is! NativePlayer || _shutdownFuture != null || _isDisposed) {
+    if (native is! NativePlayer || _isClosing || _engineDisposed) {
       return;
     }
     try {
       await native.waitForPlayerInitialization;
-      if (_shutdownFuture != null || _isDisposed) return;
+      if (_isClosing || _engineDisposed) return;
 
       await native.observeProperty('chapter-list', (value) async {
-        if (_shutdownFuture != null || _isDisposed) return;
+        if (_isClosing || _engineDisposed) return;
         if (value.isEmpty) {
           chapters = [];
           notifyListeners();
@@ -392,15 +315,15 @@ class AuraPlayerController extends ChangeNotifier {
               ),
             );
           }
-          if (_shutdownFuture != null || _isDisposed) return;
+          if (_isClosing || _engineDisposed) return;
           chapters = parsed;
           notifyListeners();
         } catch (_) {}
       });
 
-      if (_shutdownFuture != null || _isDisposed) return;
+      if (_isClosing || _engineDisposed) return;
       await native.observeProperty('container-fps', (value) async {
-        if (_shutdownFuture != null || _isDisposed) return;
+        if (_isClosing || _engineDisposed) return;
         final parsed = double.tryParse(value);
         if (parsed != null && parsed > 0) {
           videoFps = parsed;
@@ -410,237 +333,39 @@ class AuraPlayerController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _syncAndroidPipState() async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _pipChannel.invokeMethod('setAutoPip', {
-        'enabled': preferences.autoPipOnBackground,
-        'playing': playing,
-      });
-    } catch (_) {}
-  }
-
   Future<void> enterPictureInPicture() async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid || _isClosing || _engineDisposed) return;
     try {
-      await _pipChannel.invokeMethod('enterPip', {
-        'width': videoParams.dw ?? 16,
-        'height': videoParams.dh ?? 9,
-      });
+      await const MethodChannel('com.aurampv.player/pip').invokeMethod(
+        'enterPip',
+        {
+          'width': videoParams.dw ?? 16,
+          'height': videoParams.dh ?? 9,
+        },
+      );
     } catch (_) {}
   }
 
-  Future<bool> pickFiles() async {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: [
-        ..._videoExts.map((e) => e.substring(1)),
-        ..._audioExts.map((e) => e.substring(1)),
-      ],
-    );
-    if (files.isEmpty) return false;
-    final newItems = <MediaItem>[];
-    for (final f in files) {
-      final path = f.path;
-      if (path == null) continue;
-      newItems.add(_createMediaItem(path));
+  Future<void> onPreferencesUpdated() async {
+    if (_isClosing || _engineDisposed) return;
+    await applyMpvPreferences();
+    if (statsOverlayVisible.value) {
+      unawaited(_refreshPerformanceStats());
     }
-    if (newItems.isEmpty) return false;
-    await addItemsToPlaylist(newItems, playFirst: true);
-    return true;
+    notifyListeners();
   }
 
-  String? _resolvePickedDirectoryPath(Uri? uri) {
-    if (uri == null) return null;
-    if (uri.scheme == 'file' || uri.scheme.isEmpty) {
-      try {
-        return uri.toFilePath(windows: Platform.isWindows);
-      } catch (_) {
-        return uri.path.isNotEmpty ? uri.path : null;
-      }
-    }
-    if (Platform.isAndroid &&
-        uri.scheme == 'content' &&
-        uri.authority == 'com.android.externalstorage.documents') {
-      final segments = uri.pathSegments;
-      final treeIdx = segments.indexOf('tree');
-      if (treeIdx >= 0 && treeIdx + 1 < segments.length) {
-        final docId = Uri.decodeComponent(segments[treeIdx + 1]);
-        if (docId.startsWith('primary:')) {
-          final rel = docId.substring('primary:'.length);
-          return rel.isEmpty
-              ? '/storage/emulated/0'
-              : '/storage/emulated/0/$rel';
-        }
-      }
-    }
-    return null;
+  Future<void> updatePreferences(MpvPreferences next) async {
+    await app.updatePreferences(next);
   }
 
-  Future<bool> pickFolder() async {
-    final Uri? dirUri;
-    try {
-      dirUri = await FilePicker.pickDirectory(dialogTitle: '扫描媒体文件夹');
-    } catch (_) {
-      return false;
-    }
-    final dirPath = _resolvePickedDirectoryPath(dirUri);
-    if (dirPath == null || dirPath.isEmpty) return false;
-    final dir = Directory(dirPath);
-    if (!await dir.exists()) return false;
-
-    final scanned = <MediaItem>[];
-    await for (final entity in dir.list(recursive: true, followLinks: false)) {
-      if (entity is File) {
-        final ext = p.extension(entity.path).toLowerCase();
-        if (_videoExts.contains(ext) || _audioExts.contains(ext)) {
-          scanned.add(_createMediaItem(entity.path));
-        }
-      }
-    }
-    scanned.sort((a, b) => a.title.compareTo(b.title));
-    if (scanned.isEmpty) return false;
-    await addItemsToPlaylist(scanned, playFirst: true);
-    return true;
+  Future<void> setPlaybackLoopMode(PlaybackLoopMode mode) async {
+    await app.setPlaybackLoopMode(mode);
   }
 
-  Future<String> getAppDataDirectoryPath() async {
-    final dir = await getApplicationSupportDirectory();
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir.path;
-  }
+  Future<String?> openAppDataDirectory() => app.openAppDataDirectory();
 
-  Future<String?> openDirectoryOrFallback(String dirPath) async {
-    if (Platform.isLinux) {
-      try {
-        final res = await Process.run('xdg-open', [dirPath]);
-        if (res.exitCode == 0) return null;
-      } catch (_) {}
-    } else if (Platform.isWindows) {
-      try {
-        final res = await Process.run('explorer', [dirPath]);
-        if (res.exitCode == 0) return null;
-      } catch (_) {}
-    } else if (Platform.isMacOS) {
-      try {
-        final res = await Process.run('open', [dirPath]);
-        if (res.exitCode == 0) return null;
-      } catch (_) {}
-    }
-    return dirPath;
-  }
-
-  Future<String?> openAppDataDirectory() async {
-    final dirPath = await getAppDataDirectoryPath();
-    return openDirectoryOrFallback(dirPath);
-  }
-
-  String _normalizeDroppedPath(String rawPath) {
-    var normalized = rawPath.replaceAll(RegExp(r'[\r\n]+$'), '');
-    if (normalized.startsWith('file://')) {
-      final uri = Uri.tryParse(normalized);
-      if (uri != null && uri.scheme == 'file') {
-        try {
-          normalized = uri.toFilePath(windows: Platform.isWindows);
-        } catch (_) {}
-      }
-    }
-    return normalized;
-  }
-
-  Future<void> handleDroppedPaths(List<String> paths) async {
-    const subExts = {'.srt', '.ass', '.ssa', '.vtt', '.sub'};
-    const danmakuExts = {'.xml', '.json'};
-    final mediaItems = <MediaItem>[];
-
-    for (final raw in paths) {
-      final rawPath = _normalizeDroppedPath(raw);
-      if (rawPath.isEmpty) continue;
-      final type = FileSystemEntity.typeSync(rawPath, followLinks: true);
-      if (type == FileSystemEntityType.directory) {
-        final dir = Directory(rawPath);
-        await for (final entity
-            in dir.list(recursive: true, followLinks: false)) {
-          if (entity is File) {
-            final ext = p.extension(entity.path).toLowerCase();
-            if (_videoExts.contains(ext) || _audioExts.contains(ext)) {
-              mediaItems.add(_createMediaItem(entity.path));
-            }
-          }
-        }
-      } else if (type == FileSystemEntityType.file) {
-        final ext = p.extension(rawPath).toLowerCase();
-        if (_videoExts.contains(ext) || _audioExts.contains(ext)) {
-          mediaItems.add(_createMediaItem(rawPath));
-        } else if (subExts.contains(ext)) {
-          await player.setSubtitleTrack(
-            SubtitleTrack.uri(rawPath, title: p.basename(rawPath)),
-          );
-          if (currentItem != null) {
-            currentItem = currentItem!.copyWith(externalSubtitlePath: rawPath);
-            _upsertHistory(currentItem!);
-          }
-          notifyListeners();
-        } else if (danmakuExts.contains(ext)) {
-          try {
-            danmakuList = await _dandanService.loadLocalDanmakuFile(rawPath);
-            danmakuStatus =
-                '已通过拖拽加载弹幕 ${p.basename(rawPath)} (${danmakuList.length} 条)';
-            notifyListeners();
-          } catch (_) {}
-        }
-      }
-    }
-
-    if (mediaItems.isNotEmpty) {
-      mediaItems.sort((a, b) => a.title.compareTo(b.title));
-      await addItemsToPlaylist(mediaItems, playFirst: true);
-    }
-  }
-
-  MediaItem _createMediaItem(String filePath) {
-    final ext = p.extension(filePath).toLowerCase();
-    final kind = _audioExts.contains(ext) ? MediaKind.audio : MediaKind.video;
-    final existing = _historyByPath[filePath];
-    return existing != null
-        ? existing.copyWith(isMissing: false)
-        : MediaItem(
-            id: filePath.hashCode.toString(),
-            path: filePath,
-            title: p.basename(filePath),
-            kind: kind,
-            folderPath: p.dirname(filePath),
-          );
-  }
-
-  Future<void> addItemsToPlaylist(
-    List<MediaItem> items, {
-    bool playFirst = false,
-  }) async {
-    final existingPaths = playlist.map((e) => e.path).toSet();
-    final addedItems = <MediaItem>[];
-    for (final item in items) {
-      if (!existingPaths.contains(item.path)) {
-        playlist.add(item);
-        addedItems.add(item);
-        existingPaths.add(item.path);
-      }
-      if (!item.isMissing && isMediaMissing(item.path)) {
-        await _setMediaMissingState(item.path, false);
-      }
-    }
-    if (addedItems.isNotEmpty) {
-      await _storage.addPlaylistItems(addedItems);
-    }
-    if (playFirst && items.isNotEmpty) {
-      final target = addedItems.isNotEmpty ? addedItems.first : items.first;
-      await openMedia(target);
-    } else {
-      notifyListeners();
-    }
-  }
+  Future<void> stopAndCloseMedia() => app.closePlayerSession();
 
   double normalizeRate(double r) {
     final tenths = (r * 10).round().clamp(1, 70);
@@ -648,10 +373,12 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   Future<void> setPlaybackRate(double r) async {
+    if (_isClosing || _engineDisposed) return;
     await player.setRate(normalizeRate(r));
   }
 
   Future<void> setVolumeLevel(double v) async {
+    if (_isClosing || _engineDisposed) return;
     final clamped = v.clamp(0.0, 150.0);
     if (clamped > 0.01) {
       _lastNonZeroVolume = clamped;
@@ -660,6 +387,7 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   Future<void> toggleMute() async {
+    if (_isClosing || _engineDisposed) return;
     if (!isMuted) {
       _lastNonZeroVolume = volume > 0.01 ? volume : _lastNonZeroVolume;
       await player.setVolume(0.0);
@@ -669,73 +397,23 @@ class AuraPlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> stopAndCloseMedia() async {
-    setStatsOverlayVisible(false);
-    await _persistCurrentPosition(force: true);
-    try {
-      await player.stop();
-    } catch (_) {}
-    currentItem = null;
-    playing = false;
-    positionNotifier.value = Duration.zero;
-    duration = Duration.zero;
-    videoParams = const VideoParams();
-    chapters = [];
-    tracks = const Tracks();
-    currentTrack = const Track();
-    danmakuList = [];
-    danmakuStatus = null;
-    dandanCandidates = [];
-    clipStart = null;
-    clipEnd = null;
-    abLoopEnabled = false;
-    _wasPlayingBeforePreview = false;
-    isManualCropSelecting = false;
-    clipCrop = const ClipCropInsets();
-    clipTargetWidth = -2;
-    clipTargetHeight = -2;
-    _lastPersistedPath = null;
-    _lastPersistedPosMs = -1;
-    _lastPersistedDurMs = -1;
-    _lastPersistedSubPath = null;
-    _syncStageAvailability();
-    notifyListeners();
-  }
-
-  Future<bool> openStartupMediaPath(String rawPath) async {
-    final normalized = _normalizeDroppedPath(rawPath).trim();
-    if (normalized.isEmpty) return false;
-    final item = _createMediaItem(normalized);
-    final exists = await _checkLocalMediaExists(item.path);
-    if (!exists) {
-      return openMedia(item, resume: true, fromQueueDrawer: false);
-    }
-    await addItemsToPlaylist([item], playFirst: true);
-    return true;
-  }
-
-  Future<bool> openMedia(
+  Future<bool> openMediaInternal(
     MediaItem item, {
     bool resume = true,
     bool fromQueueDrawer = false,
+    Set<String>? triedFailedPaths,
   }) async {
-    final exists = await _checkLocalMediaExists(item.path);
-    if (!exists) {
-      await _setMediaMissingState(item.path, true);
-      if (!fromQueueDrawer && currentItem != null) {
-        await stopAndCloseMedia();
-      }
-      _emitMissingMediaNotice(item.path, fileName: item.title);
-      notifyListeners();
-      return false;
-    }
-    await _setMediaMissingState(item.path, false);
+    if (_isClosing || _engineDisposed) return false;
+    final attemptSeq = ++_openAttemptSeq;
+    _handledErrorSeq = null;
+    _isOpeningMedia = true;
 
     await _persistCurrentPosition(force: true);
-    currentItem = item.copyWith(
-      lastPlayedAt: DateTime.now(),
-      isMissing: false,
-    );
+    if (attemptSeq != _openAttemptSeq || _isClosing || _engineDisposed) {
+      return false;
+    }
+
+    currentItem = item.copyWith(lastPlayedAt: DateTime.now());
     danmakuList = [];
     danmakuStatus = null;
     clipStart = null;
@@ -749,22 +427,74 @@ class AuraPlayerController extends ChangeNotifier {
     videoParams = const VideoParams();
     tracks = const Tracks();
     currentTrack = const Track();
-    _syncStageAvailability();
+    notifyListeners();
 
-    await player.open(Media(item.path), play: true);
+    final exists = await app.checkLocalMediaExists(item.path);
+    if (attemptSeq != _openAttemptSeq || _isClosing || _engineDisposed) {
+      return false;
+    }
+
+    if (!exists) {
+      _isOpeningMedia = false;
+      await app.setMediaMissingState(item.path, true);
+      try {
+        await player.stop();
+      } catch (_) {}
+      playing = false;
+      app.emitMissingMediaNotice(item.path, fileName: item.title);
+      notifyListeners();
+      return _handlePlaybackFailure(
+        failedItem: item,
+        isMissingFile: true,
+        fromQueueDrawer: fromQueueDrawer,
+        triedFailedPaths: triedFailedPaths,
+      );
+    }
+
+    await app.setMediaMissingState(item.path, false);
+    if (attemptSeq != _openAttemptSeq || _isClosing || _engineDisposed) {
+      return false;
+    }
+    currentItem = currentItem?.copyWith(isMissing: false);
+
+    try {
+      await player.open(Media(item.path), play: true);
+    } catch (_) {
+      _isOpeningMedia = false;
+      try {
+        await player.pause();
+      } catch (_) {}
+      playing = false;
+      app.emitMissingMediaNotice(item.path, fileName: item.title);
+      notifyListeners();
+      return _handlePlaybackFailure(
+        failedItem: item,
+        isMissingFile: false,
+        fromQueueDrawer: fromQueueDrawer,
+        triedFailedPaths: triedFailedPaths,
+      );
+    }
+    if (attemptSeq != _openAttemptSeq || _isClosing || _engineDisposed) {
+      return false;
+    }
+
     await applyMpvPreferences();
 
-    final histEntry = _historyByPath[item.path];
+    final histEntry = app.historyEntryForPath(item.path);
     if (resume && histEntry != null && histEntry.lastPositionMs > 3000) {
       await Future.delayed(const Duration(milliseconds: 250));
-      await player.seek(Duration(milliseconds: histEntry.lastPositionMs));
+      if (attemptSeq == _openAttemptSeq && !_isClosing && !_engineDisposed) {
+        await player.seek(Duration(milliseconds: histEntry.lastPositionMs));
+      }
     }
 
     if (item.externalSubtitlePath != null) {
-      await player.setSubtitleTrack(SubtitleTrack.uri(item.externalSubtitlePath!));
+      await player.setSubtitleTrack(
+        SubtitleTrack.uri(item.externalSubtitlePath!),
+      );
     }
 
-    audioHandler?.updateCurrentMedia(
+    app.audioHandler?.updateCurrentMedia(
       id: item.path,
       title: item.title,
       duration: item.durationMs > 0
@@ -772,34 +502,177 @@ class AuraPlayerController extends ChangeNotifier {
           : null,
     );
 
-    _upsertHistory(currentItem!);
+    if (currentItem != null) {
+      await app.persistHistoryItem(currentItem!);
+    }
     if (statsOverlayVisible.value) {
       unawaited(_refreshPerformanceStats());
     }
+    _isOpeningMedia = false;
     notifyListeners();
     return true;
   }
 
+  MediaItem? _selectNextQueueCandidate({
+    required String currentPath,
+    required PlaybackLoopMode mode,
+    Set<String> excludedPaths = const <String>{},
+  }) {
+    final queue = app.playlist;
+    if (queue.isEmpty) return null;
+    switch (mode) {
+      case PlaybackLoopMode.singleOnce:
+      case PlaybackLoopMode.singleLoop:
+        return null;
+      case PlaybackLoopMode.queueOnce:
+        final idx = queue.indexWhere((e) => e.path == currentPath);
+        final start = idx >= 0 ? idx + 1 : 0;
+        for (int i = start; i < queue.length; i++) {
+          final cand = queue[i];
+          if (!excludedPaths.contains(cand.path)) return cand;
+        }
+        return null;
+      case PlaybackLoopMode.queueLoop:
+        final idx = queue.indexWhere((e) => e.path == currentPath);
+        final base = idx >= 0 ? idx : -1;
+        for (int offset = 1; offset <= queue.length; offset++) {
+          final cand = queue[(base + offset) % queue.length];
+          if (!excludedPaths.contains(cand.path)) return cand;
+        }
+        return null;
+      case PlaybackLoopMode.queueShuffle:
+        var candidates = queue
+            .where(
+              (e) =>
+                  !excludedPaths.contains(e.path) &&
+                  (queue.length == 1 || e.path != currentPath),
+            )
+            .toList();
+        if (candidates.isEmpty) {
+          candidates =
+              queue.where((e) => !excludedPaths.contains(e.path)).toList();
+        }
+        if (candidates.isEmpty) return null;
+        return candidates[_random.nextInt(candidates.length)];
+    }
+  }
+
+  Future<bool> _handlePlaybackFailure({
+    required MediaItem failedItem,
+    required bool isMissingFile,
+    bool fromQueueDrawer = false,
+    Set<String>? triedFailedPaths,
+  }) async {
+    final mode = preferences.playbackLoopMode;
+    final shouldPause =
+        !mode.isQueueLoopMode || preferences.pauseOnPlaybackFailure;
+
+    if (shouldPause) {
+      try {
+        await player.pause();
+      } catch (_) {}
+      playing = false;
+      _emitPlayerAlertNotice(openQueueDrawer: true);
+      notifyListeners();
+      return false;
+    }
+
+    final tried = triedFailedPaths ?? <String>{};
+    tried.add(failedItem.path);
+    final nextItem = _selectNextQueueCandidate(
+      currentPath: failedItem.path,
+      mode: mode,
+      excludedPaths: tried,
+    );
+    if (nextItem == null) {
+      try {
+        await player.pause();
+      } catch (_) {}
+      playing = false;
+      _emitPlayerAlertNotice(openQueueDrawer: true);
+      notifyListeners();
+      return false;
+    }
+
+    return openMediaInternal(
+      nextItem,
+      resume: true,
+      fromQueueDrawer: fromQueueDrawer,
+      triedFailedPaths: tried,
+    );
+  }
+
+  Future<void> _handlePlaybackCompleted() async {
+    final item = currentItem;
+    if (item == null || _isClosing || _engineDisposed) return;
+
+    final mode = preferences.playbackLoopMode;
+    switch (mode) {
+      case PlaybackLoopMode.singleOnce:
+        playing = false;
+        notifyListeners();
+        return;
+      case PlaybackLoopMode.singleLoop:
+        await player.seek(Duration.zero);
+        await player.play();
+        return;
+      case PlaybackLoopMode.queueOnce:
+      case PlaybackLoopMode.queueLoop:
+      case PlaybackLoopMode.queueShuffle:
+        final next = _selectNextQueueCandidate(
+          currentPath: item.path,
+          mode: mode,
+        );
+        if (next == null) {
+          playing = false;
+          _emitPlayerAlertNotice(openQueueDrawer: true);
+          notifyListeners();
+          return;
+        }
+        await openMediaInternal(next, resume: true);
+        return;
+    }
+  }
+
   Future<void> playNext({bool fromQueueDrawer = false}) async {
-    if (playlist.isEmpty || currentItem == null) return;
-    final idx = playlist.indexWhere((e) => e.path == currentItem!.path);
-    if (idx >= 0 && idx + 1 < playlist.length) {
-      await openMedia(
-        playlist[idx + 1],
+    final queue = app.playlist;
+    if (queue.isEmpty || currentItem == null) return;
+    final mode = preferences.playbackLoopMode;
+    final next = _selectNextQueueCandidate(
+      currentPath: currentItem!.path,
+      mode: mode == PlaybackLoopMode.queueShuffle
+          ? PlaybackLoopMode.queueShuffle
+          : (mode == PlaybackLoopMode.queueLoop
+              ? PlaybackLoopMode.queueLoop
+              : PlaybackLoopMode.queueOnce),
+    );
+    if (next != null) {
+      await openMediaInternal(next, fromQueueDrawer: fromQueueDrawer);
+    }
+  }
+
+  Future<void> playPrevious({bool fromQueueDrawer = false}) async {
+    final queue = app.playlist;
+    if (queue.isEmpty || currentItem == null) return;
+    final idx = queue.indexWhere((e) => e.path == currentItem!.path);
+    if (idx > 0) {
+      await openMediaInternal(
+        queue[idx - 1],
         fromQueueDrawer: fromQueueDrawer,
       );
     }
   }
 
-  Future<void> playPrevious({bool fromQueueDrawer = false}) async {
-    if (playlist.isEmpty || currentItem == null) return;
-    final idx = playlist.indexWhere((e) => e.path == currentItem!.path);
-    if (idx > 0) {
-      await openMedia(
-        playlist[idx - 1],
-        fromQueueDrawer: fromQueueDrawer,
-      );
+  Future<void> loadExternalSubtitlePath(String path) async {
+    if (_isClosing || _engineDisposed) return;
+    await player.setSubtitleTrack(
+      SubtitleTrack.uri(path, title: p.basename(path)),
+    );
+    if (currentItem != null) {
+      currentItem = currentItem!.copyWith(externalSubtitlePath: path);
+      await app.persistHistoryItem(currentItem!);
     }
+    notifyListeners();
   }
 
   Future<void> pickExternalSubtitle() async {
@@ -809,15 +682,7 @@ class AuraPlayerController extends ChangeNotifier {
     );
     final path = file?.path;
     if (path == null) return;
-
-    await player.setSubtitleTrack(
-      SubtitleTrack.uri(path, title: p.basename(path)),
-    );
-    if (currentItem != null) {
-      currentItem = currentItem!.copyWith(externalSubtitlePath: path);
-      _upsertHistory(currentItem!);
-    }
-    notifyListeners();
+    await loadExternalSubtitlePath(path);
   }
 
   Future<void> pickExternalAudio() async {
@@ -832,6 +697,7 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   Future<void> frameStep({bool forward = true}) async {
+    if (_isClosing || _engineDisposed) return;
     if (playing) {
       await player.pause();
     }
@@ -847,6 +713,7 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   Future<bool> executeMpvCommand(String rawCommand) async {
+    if (_isClosing || _engineDisposed) return false;
     final tokens = parseMpvCommandTokens(rawCommand);
     if (tokens.isEmpty) return false;
     final native = player.platform;
@@ -860,6 +727,7 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   Future<void> applyMpvPreferences() async {
+    if (_isClosing || _engineDisposed) return;
     final native = player.platform;
     if (native is! NativePlayer) return;
 
@@ -904,7 +772,6 @@ class AuraPlayerController extends ChangeNotifier {
         break;
     }
 
-    // Parse and inject user raw mpv.conf lines (skip properties that detach embedded video output)
     const blockedKeys = {'vo', 'wid', 'force-window', 'gpu-context'};
     for (final rawLine in preferences.rawMpvConf.split('\n')) {
       final line = rawLine.trim();
@@ -919,18 +786,15 @@ class AuraPlayerController extends ChangeNotifier {
         } catch (_) {}
       }
     }
-  }
 
-  Future<void> updatePreferences(MpvPreferences next) async {
-    preferences = next;
-    themeConfigNotifier.value = (next.seedColorValue, next.useDarkTheme);
-    await _storage.savePreferences(next);
-    await applyMpvPreferences();
-    await _syncAndroidPipState();
-    if (statsOverlayVisible.value) {
-      unawaited(_refreshPerformanceStats());
-    }
-    notifyListeners();
+    try {
+      await native.setProperty(
+        'loop-file',
+        preferences.playbackLoopMode == PlaybackLoopMode.singleLoop
+            ? 'inf'
+            : 'no',
+      );
+    } catch (_) {}
   }
 
   // --- On-Demand Real-Time Performance Debug Overlay ('i' key) ---
@@ -943,7 +807,7 @@ class AuraPlayerController extends ChangeNotifier {
     if (_superDisposed) return;
     if (statsOverlayVisible.value == visible) return;
     statsOverlayVisible.value = visible;
-    if (visible && _shutdownFuture == null && !_isDisposed) {
+    if (visible && !_isClosing && !_engineDisposed) {
       _startStatsMonitoring();
     } else {
       _stopStatsMonitoring();
@@ -1001,8 +865,8 @@ class AuraPlayerController extends ChangeNotifier {
   Future<void> _refreshPerformanceStats() async {
     if (_pollingStats ||
         _superDisposed ||
-        _isDisposed ||
-        _shutdownFuture != null ||
+        _isClosing ||
+        _engineDisposed ||
         !statsOverlayVisible.value) {
       return;
     }
@@ -1061,7 +925,9 @@ class AuraPlayerController extends ChangeNotifier {
         _safeGetMpvProperty(native, 'avsync'),
       ]);
 
-      if (_superDisposed || _isDisposed || !statsOverlayVisible.value) return;
+      if (_superDisposed || _isClosing || _engineDisposed || !statsOverlayVisible.value) {
+        return;
+      }
 
       final avSyncSec = double.tryParse(values[13]);
       performanceStats.value = PlayerPerformanceStats(
@@ -1092,6 +958,17 @@ class AuraPlayerController extends ChangeNotifier {
   }
 
   // --- Dandanplay Danmaku ---
+
+  Future<void> loadLocalDanmakuPath(String path) async {
+    try {
+      danmakuList = await _dandanService.loadLocalDanmakuFile(path);
+      danmakuStatus =
+          '已加载本地弹幕 ${p.basename(path)} (${danmakuList.length} 条)';
+    } catch (e) {
+      danmakuStatus = '解析本地弹幕失败: $e';
+    }
+    notifyListeners();
+  }
 
   Future<void> matchDandanplayForCurrent() async {
     final item = currentItem;
@@ -1160,15 +1037,7 @@ class AuraPlayerController extends ChangeNotifier {
     );
     final path = file?.path;
     if (path == null) return;
-
-    try {
-      danmakuList = await _dandanService.loadLocalDanmakuFile(path);
-      danmakuStatus =
-          '已加载本地弹幕 ${p.basename(path)} (${danmakuList.length} 条)';
-    } catch (e) {
-      danmakuStatus = '解析本地弹幕失败: $e';
-    }
-    notifyListeners();
+    await loadLocalDanmakuPath(path);
   }
 
   void updateDanmakuConfig(DanmakuConfig config) {
@@ -1236,9 +1105,9 @@ class AuraPlayerController extends ChangeNotifier {
     if (format == ClipExportFormat.losslessCopy) {
       isManualCropSelecting = false;
     }
-    final nextPrefs = preferences.copyWith(clipFormat: format);
-    preferences = nextPrefs;
-    unawaited(_storage.savePreferences(nextPrefs));
+    unawaited(
+      app.updatePreferences(preferences.copyWith(clipFormat: format)),
+    );
     notifyListeners();
   }
 
@@ -1332,9 +1201,7 @@ class AuraPlayerController extends ChangeNotifier {
     final clamped = crf.clamp(18, 42);
     if (clipCrf == clamped) return;
     clipCrf = clamped;
-    final nextPrefs = preferences.copyWith(clipCrf: clamped);
-    preferences = nextPrefs;
-    unawaited(_storage.savePreferences(nextPrefs));
+    unawaited(app.updatePreferences(preferences.copyWith(clipCrf: clamped)));
     notifyListeners();
   }
 
@@ -1342,9 +1209,7 @@ class AuraPlayerController extends ChangeNotifier {
     final clamped = preset.clamp(4, 10);
     if (clipPreset == clamped) return;
     clipPreset = clamped;
-    final nextPrefs = preferences.copyWith(clipPreset: clamped);
-    preferences = nextPrefs;
-    unawaited(_storage.savePreferences(nextPrefs));
+    unawaited(app.updatePreferences(preferences.copyWith(clipPreset: clamped)));
     notifyListeners();
   }
 
@@ -1352,18 +1217,22 @@ class AuraPlayerController extends ChangeNotifier {
     final normalized = threads <= 0 ? 0 : threads.clamp(1, maxVideoEncThreads);
     if (clipVideoEncThreads == normalized) return;
     clipVideoEncThreads = normalized;
-    final nextPrefs = preferences.copyWith(clipVideoEncThreads: normalized);
-    preferences = nextPrefs;
-    unawaited(_storage.savePreferences(nextPrefs));
+    unawaited(
+      app.updatePreferences(
+        preferences.copyWith(clipVideoEncThreads: normalized),
+      ),
+    );
     notifyListeners();
   }
 
   void setClipMoreOptionsExpanded(bool expanded) {
     if (clipMoreOptionsExpanded == expanded) return;
     clipMoreOptionsExpanded = expanded;
-    final nextPrefs = preferences.copyWith(clipMoreOptionsExpanded: expanded);
-    preferences = nextPrefs;
-    unawaited(_storage.savePreferences(nextPrefs));
+    unawaited(
+      app.updatePreferences(
+        preferences.copyWith(clipMoreOptionsExpanded: expanded),
+      ),
+    );
     notifyListeners();
   }
 
@@ -1380,8 +1249,8 @@ class AuraPlayerController extends ChangeNotifier {
   Future<String?> openExportDirectory() async {
     final dirPath = currentExportDirectoryPath.isNotEmpty
         ? currentExportDirectoryPath
-        : await getAppDataDirectoryPath();
-    return openDirectoryOrFallback(dirPath);
+        : await app.getAppDataDirectoryPath();
+    return app.openDirectoryOrFallback(dirPath);
   }
 
   void setCustomExportDir(String? dirPath) {
@@ -1397,7 +1266,7 @@ class AuraPlayerController extends ChangeNotifier {
     } catch (_) {
       return null;
     }
-    final selected = _resolvePickedDirectoryPath(dirUri);
+    final selected = app.resolvePickedDirectoryPath(dirUri);
     if (selected != null && selected.isNotEmpty) {
       customExportDir = selected;
       exportNeedsFolderPick = false;
@@ -1412,7 +1281,10 @@ class AuraPlayerController extends ChangeNotifier {
         await dir.create(recursive: true);
       }
       final probe = File(
-        p.join(dir.path, '.aurampv_write_probe_${DateTime.now().microsecondsSinceEpoch}'),
+        p.join(
+          dir.path,
+          '.aurampv_write_probe_${DateTime.now().microsecondsSinceEpoch}',
+        ),
       );
       await probe.writeAsString('ok', flush: true);
       if (await probe.exists()) {
@@ -1441,7 +1313,7 @@ class AuraPlayerController extends ChangeNotifier {
 
     final srcW = videoParams.w;
     final srcH = videoParams.h;
-    if (srcW == null || srcW <= 0 ||  srcH == null || srcH <= 0) {
+    if (srcW == null || srcW <= 0 || srcH == null || srcH <= 0) {
       exportLog = '无法获取有效的视频画面尺寸，无法导出';
       notifyListeners();
       return;
@@ -1463,7 +1335,8 @@ class AuraPlayerController extends ChangeNotifier {
     }
 
     exportNeedsFolderPick = false;
-    final targetDirPath = overrideOutputDir ?? customExportDir ?? p.dirname(item.path);
+    final targetDirPath =
+        overrideOutputDir ?? customExportDir ?? p.dirname(item.path);
     final exportDir = Directory(targetDirPath);
 
     final writable = await _canWriteToDirectory(exportDir);
@@ -1555,60 +1428,19 @@ class AuraPlayerController extends ChangeNotifier {
       }
     }
 
-    final isNewHistoryPath = !_historyByPath.containsKey(item.path);
+    final isNewHistoryPath = app.historyEntryForPath(item.path) == null;
     final updated = item.copyWith(
       durationMs: durMs,
       lastPositionMs: posMs,
       lastPlayedAt: DateTime.now(),
     );
     currentItem = updated;
-    _upsertHistory(updated);
-    await _storage.upsertHistoryItem(updated);
-    if (isNewHistoryPath && history.length >= 200) {
-      unawaited(_storage.trimHistory(maxEntries: 200));
-    }
+    await app.persistHistoryItem(updated, trim: isNewHistoryPath);
 
     _lastPersistedPath = item.path;
     _lastPersistedPosMs = posMs;
     _lastPersistedDurMs = durMs;
     _lastPersistedSubPath = item.externalSubtitlePath;
-  }
-
-  void _upsertHistory(MediaItem updated) {
-    _historyByPath[updated.path] = updated;
-    history.removeWhere((h) => h.path == updated.path);
-    history.insert(0, updated);
-    if (history.length > 200) {
-      final removed = history.sublist(200);
-      for (final old in removed) {
-        _historyByPath.remove(old.path);
-      }
-      history = history.sublist(0, 200);
-    }
-  }
-
-  Future<void> removeFromPlaylist(MediaItem item) async {
-    playlist.removeWhere((e) => e.path == item.path);
-    _pruneMissingMediaPaths();
-    await _storage.removePlaylistItem(item.path);
-    notifyListeners();
-  }
-
-  Future<void> clearPlaylist() async {
-    if (playlist.isEmpty) return;
-    playlist.clear();
-    _pruneMissingMediaPaths();
-    await _storage.clearPlaylist();
-    notifyListeners();
-  }
-
-  Future<void> clearHistory() async {
-    if (history.isEmpty && _historyByPath.isEmpty) return;
-    history.clear();
-    _historyByPath.clear();
-    _pruneMissingMediaPaths();
-    await _storage.clearHistory();
-    notifyListeners();
   }
 
   @override
@@ -1617,14 +1449,9 @@ class AuraPlayerController extends ChangeNotifier {
     super.notifyListeners();
   }
 
-  /// Gracefully unmounts video textures, unhooks mpv FFI callbacks,
-  /// stops playback, and disposes libmpv before the OS destroys the GL window.
-  Future<void> shutdown() {
-    if (_isDisposed) return Future.value();
-    return _shutdownFuture ??= _performShutdown();
-  }
-
-  Future<void> _performShutdown() async {
+  Future<void> prepareForUnmount() async {
+    if (_isClosing || _engineDisposed) return;
+    _isClosing = true;
     _resumeTimer?.cancel();
     _resumeTimer = null;
     _stopStatsMonitoring();
@@ -1645,17 +1472,18 @@ class AuraPlayerController extends ChangeNotifier {
       } catch (_) {}
     }
 
-    // Unmount Video & Danmaku widgets so Flutter releases its FlTexture/GL
-    // hooks while the GTK window and OpenGL context are still alive.
-    final hadActiveMedia = currentItem != null || playing;
+    try {
+      await player.stop().timeout(const Duration(milliseconds: 500));
+    } catch (_) {}
+
     currentItem = null;
     playing = false;
-    _syncStageAvailability();
     notifyListeners();
-    if (hadActiveMedia) {
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-    }
+  }
 
+  Future<void> disposeEngine() async {
+    if (_engineDisposed) return;
+    _engineDisposed = true;
     final native = player.platform;
     if (native is NativePlayer) {
       for (final prop in const ['chapter-list', 'container-fps']) {
@@ -1668,19 +1496,8 @@ class AuraPlayerController extends ChangeNotifier {
     }
 
     try {
-      await player.stop().timeout(const Duration(milliseconds: 600));
-    } catch (_) {}
-
-    try {
       await player.dispose().timeout(const Duration(seconds: 2));
     } catch (_) {}
-
-    try {
-      await _storage.close().timeout(const Duration(milliseconds: 500));
-    } catch (_) {}
-
-    _isDisposed = true;
-    _syncStageAvailability();
   }
 
   @override
@@ -1693,16 +1510,11 @@ class AuraPlayerController extends ChangeNotifier {
     for (final s in subs) {
       s.cancel();
     }
-    if (!_isDisposed && _shutdownFuture == null) {
-      unawaited(shutdown());
-    }
     _superDisposed = true;
     positionNotifier.dispose();
-    themeConfigNotifier.dispose();
-    hasActiveMediaNotifier.dispose();
     statsOverlayVisible.dispose();
     performanceStats.dispose();
-    missingMediaNoticeNotifier.dispose();
+    playerAlertNoticeNotifier.dispose();
     super.dispose();
   }
 }

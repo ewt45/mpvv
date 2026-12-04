@@ -1,13 +1,13 @@
 import 'package:aurampv_ffmpeg/aurampv_ffmpeg.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import '../controllers/player_controller.dart';
+import '../controllers/app_controller.dart';
 import '../models/media_models.dart';
 import 'mpv_settings_sheet.dart';
 import 'shortcut_utils.dart';
 
 class AppSettingsSheet extends StatefulWidget {
-  final AuraPlayerController controller;
+  final AuraAppController controller;
   final VoidCallback? onApplied;
   final ValueChanged<bool>? onRecordingShortcutChanged;
 
@@ -324,7 +324,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
 
   Widget _buildGeneralTab(
     BuildContext context,
-    AuraPlayerController c,
+    AuraAppController c,
     MpvPreferences prefs,
   ) {
     final cs = Theme.of(context).colorScheme;
@@ -360,6 +360,53 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
           onChanged: (v) =>
               c.updatePreferences(prefs.copyWith(backgroundAudioEnabled: v)),
         ),
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('当前播放循环方式'),
+          subtitle: Text(
+            prefs.playbackLoopMode.label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: cs.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+          trailing: DropdownButton<PlaybackLoopMode>(
+            value: prefs.playbackLoopMode,
+            underline: const SizedBox.shrink(),
+            onChanged: (mode) {
+              if (mode != null) {
+                c.setPlaybackLoopMode(mode);
+              }
+            },
+            items: [
+              for (final mode in PlaybackLoopMode.values)
+                DropdownMenuItem(
+                  value: mode,
+                  child: Text(mode.label),
+                ),
+            ],
+          ),
+        ),
+        if (prefs.playbackLoopMode.isQueueLoopMode)
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('播放失败时暂停'),
+              subtitle: Text(
+                '队列连播期间若当前媒体缺失或播放失败，暂停播放并展开控制层与队列提醒',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+              ),
+              value: prefs.pauseOnPlaybackFailure,
+              onChanged: (v) => c.updatePreferences(
+                prefs.copyWith(pauseOnPlaybackFailure: v),
+              ),
+            ),
+          ),
         const Divider(height: 24),
         Row(
           children: [
@@ -530,7 +577,7 @@ $nativeSummary
 
   Widget _buildShortcutsTab(
     BuildContext context,
-    AuraPlayerController c,
+    AuraAppController c,
     MpvPreferences prefs,
   ) {
     final cs = Theme.of(context).colorScheme;

@@ -1,11 +1,46 @@
+import 'dart:async';
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 class AuraAudioHandler extends BaseAudioHandler with SeekHandler {
-  final Player player;
+  Player? _player;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<Duration>? _posSub;
 
-  AuraAudioHandler(this.player) {
-    player.stream.playing.listen((playing) {
+  VoidCallback? onSkipNext;
+  VoidCallback? onSkipPrevious;
+  VoidCallback? onStopRequested;
+
+  AuraAudioHandler([Player? initialPlayer]) {
+    if (initialPlayer != null) {
+      attachPlayer(initialPlayer);
+    }
+  }
+
+  void attachPlayer(Player? player) {
+    if (identical(_player, player)) return;
+    _playingSub?.cancel();
+    _playingSub = null;
+    _posSub?.cancel();
+    _posSub = null;
+    _player = player;
+
+    if (player == null) {
+      playbackState.add(
+        playbackState.value.copyWith(
+          controls: const [],
+          processingState: AudioProcessingState.idle,
+          playing: false,
+          updatePosition: Duration.zero,
+        ),
+      );
+      return;
+    }
+
+    _playingSub = player.stream.playing.listen((playing) {
+      final active = _player;
+      if (active == null) return;
       playbackState.add(
         playbackState.value.copyWith(
           controls: [
@@ -22,13 +57,14 @@ class AuraAudioHandler extends BaseAudioHandler with SeekHandler {
           androidCompactActionIndices: const [0, 1, 2],
           processingState: AudioProcessingState.ready,
           playing: playing,
-          updatePosition: player.state.position,
-          speed: player.state.rate,
+          updatePosition: active.state.position,
+          speed: active.state.rate,
         ),
       );
     });
 
-    player.stream.position.listen((pos) {
+    _posSub = player.stream.position.listen((pos) {
+      if (_player == null) return;
       playbackState.add(playbackState.value.copyWith(updatePosition: pos));
     });
   }
@@ -49,20 +85,38 @@ class AuraAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => player.play();
+  Future<void> play() async => _player?.play();
 
   @override
-  Future<void> pause() => player.pause();
+  Future<void> pause() async => _player?.pause();
 
   @override
-  Future<void> seek(Duration position) => player.seek(position);
+  Future<void> seek(Duration position) async => _player?.seek(position);
 
   @override
-  Future<void> skipToNext() => player.next();
+  Future<void> skipToNext() async {
+    if (onSkipNext != null) {
+      onSkipNext!();
+    } else {
+      await _player?.next();
+    }
+  }
 
   @override
-  Future<void> skipToPrevious() => player.previous();
+  Future<void> skipToPrevious() async {
+    if (onSkipPrevious != null) {
+      onSkipPrevious!();
+    } else {
+      await _player?.previous();
+    }
+  }
 
   @override
-  Future<void> stop() => player.stop();
+  Future<void> stop() async {
+    if (onStopRequested != null) {
+      onStopRequested!();
+    } else {
+      await _player?.stop();
+    }
+  }
 }
