@@ -29,7 +29,7 @@ class StorageService {
 
       final db = await openDatabase(
         dbPath,
-        version: 4,
+        version: 5,
         onConfigure: (db) async {
           try {
             await db.rawQuery('PRAGMA journal_mode = WAL;');
@@ -43,6 +43,9 @@ class StorageService {
           await _createTables(db);
           if (oldVersion < 4) {
             await _ensureIsMissingColumns(db);
+          }
+          if (oldVersion < 5) {
+            await _ensureIsCompletedColumns(db);
           }
         },
       );
@@ -78,6 +81,7 @@ class StorageService {
         dandan_episode_id INTEGER,
         sort_order INTEGER NOT NULL DEFAULT 0,
         is_missing INTEGER NOT NULL DEFAULT 0,
+        is_completed INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (queue_id, path)
       )
     ''');
@@ -97,7 +101,8 @@ class StorageService {
         last_played_at INTEGER NOT NULL DEFAULT 0,
         external_subtitle_path TEXT,
         dandan_episode_id INTEGER,
-        is_missing INTEGER NOT NULL DEFAULT 0
+        is_missing INTEGER NOT NULL DEFAULT 0,
+        is_completed INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute('''
@@ -119,6 +124,18 @@ class StorageService {
       if (!hasCol) {
         await db.execute(
           'ALTER TABLE $table ADD COLUMN is_missing INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+    }
+  }
+
+  Future<void> _ensureIsCompletedColumns(Database db) async {
+    for (final table in const ['media_queue_items', 'history']) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      final hasCol = columns.any((col) => col['name'] == 'is_completed');
+      if (!hasCol) {
+        await db.execute(
+          'ALTER TABLE $table ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 0',
         );
       }
     }
@@ -358,6 +375,7 @@ class StorageService {
       'dandan_episode_id': item.dandanEpisodeId,
       'sort_order': sortOrder,
       'is_missing': item.isMissing ? 1 : 0,
+      'is_completed': item.isCompleted ? 1 : 0,
     };
   }
 
@@ -375,6 +393,7 @@ class StorageService {
       'external_subtitle_path': item.externalSubtitlePath,
       'dandan_episode_id': item.dandanEpisodeId,
       'is_missing': item.isMissing ? 1 : 0,
+      'is_completed': item.isCompleted ? 1 : 0,
     };
   }
 
@@ -398,6 +417,7 @@ class StorageService {
       externalSubtitlePath: row['external_subtitle_path'] as String?,
       dandanEpisodeId: (row['dandan_episode_id'] as num?)?.toInt(),
       isMissing: ((row['is_missing'] as num?)?.toInt() ?? 0) != 0,
+      isCompleted: ((row['is_completed'] as num?)?.toInt() ?? 0) != 0,
     );
   }
 }

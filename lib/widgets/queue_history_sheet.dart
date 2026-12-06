@@ -558,7 +558,9 @@ class _QueueHistorySheetState extends State<QueueHistorySheet>
                                     : null,
                               ),
                               subtitle: Text(
-                                '断点续播位置: $posMin:$posSec',
+                                item.isCompleted
+                                    ? '已完成'
+                                    : '上次位置: $posMin:$posSec',
                                 style: isMissing
                                     ? TextStyle(
                                         color:

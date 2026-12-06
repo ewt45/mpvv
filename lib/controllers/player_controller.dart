@@ -481,7 +481,14 @@ class AuraPlayerController extends ChangeNotifier {
     await applyMpvPreferences();
 
     final histEntry = app.historyEntryForPath(item.path);
-    if (resume && histEntry != null && histEntry.lastPositionMs > 3000) {
+    final isAlreadyCompleted =
+        (histEntry?.isCompleted ?? false) ||
+        (histEntry == null && item.isCompleted);
+    final shouldResume = resume &&
+        !isAlreadyCompleted &&
+        histEntry != null &&
+        histEntry.lastPositionMs > 3000;
+    if (shouldResume) {
       await Future.delayed(const Duration(milliseconds: 250));
       if (attemptSeq == _openAttemptSeq && !_isClosing && !_engineDisposed) {
         await player.seek(Duration(milliseconds: histEntry.lastPositionMs));
@@ -503,7 +510,20 @@ class AuraPlayerController extends ChangeNotifier {
     );
 
     if (currentItem != null) {
+      final activeDurMs = currentItem!.durationMs > 0
+          ? currentItem!.durationMs
+          : (histEntry?.durationMs ?? 0);
+      currentItem = currentItem!.copyWith(
+        durationMs: activeDurMs,
+        lastPositionMs: shouldResume ? histEntry.lastPositionMs : 0,
+        isCompleted: false,
+        lastPlayedAt: DateTime.now(),
+      );
       await app.persistHistoryItem(currentItem!);
+      _lastPersistedPath = currentItem!.path;
+      _lastPersistedPosMs = currentItem!.lastPositionMs;
+      _lastPersistedDurMs = currentItem!.durationMs;
+      _lastPersistedSubPath = currentItem!.externalSubtitlePath;
     }
     if (statsOverlayVisible.value) {
       unawaited(_refreshPerformanceStats());
@@ -602,9 +622,31 @@ class AuraPlayerController extends ChangeNotifier {
     );
   }
 
+  Future<void> _markCurrentItemCompleted() async {
+    final item = currentItem;
+    if (item == null) return;
+    final durMs =
+        duration.inMilliseconds > 0 ? duration.inMilliseconds : item.durationMs;
+    final completedItem = item.copyWith(
+      durationMs: durMs,
+      lastPositionMs: 0,
+      isCompleted: true,
+      lastPlayedAt: DateTime.now(),
+    );
+    currentItem = completedItem;
+    _lastPersistedPath = completedItem.path;
+    _lastPersistedPosMs = 0;
+    _lastPersistedDurMs = durMs;
+    _lastPersistedSubPath = completedItem.externalSubtitlePath;
+    final isNewHistoryPath = app.historyEntryForPath(item.path) == null;
+    await app.persistHistoryItem(completedItem, trim: isNewHistoryPath);
+  }
+
   Future<void> _handlePlaybackCompleted() async {
     final item = currentItem;
     if (item == null || _isClosing || _engineDisposed) return;
+
+    await _markCurrentItemCompleted();
 
     final mode = preferences.playbackLoopMode;
     switch (mode) {
@@ -1409,10 +1451,20 @@ class AuraPlayerController extends ChangeNotifier {
 
     final posMs = position.inMilliseconds;
     final durMs = duration.inMilliseconds;
+
+    if (item.isCompleted) {
+      final movedBackToMiddle =
+          playing && posMs > 3000 && (durMs <= 0 || posMs < durMs - 1500);
+      if (!movedBackToMiddle) {
+        return;
+      }
+    }
+
     final sameFile = _lastPersistedPath == item.path;
     final sameSub = _lastPersistedSubPath == item.externalSubtitlePath;
     final exactSameState = sameFile &&
         sameSub &&
+        !item.isCompleted &&
         _lastPersistedPosMs == posMs &&
         _lastPersistedDurMs == durMs;
 
@@ -1422,6 +1474,7 @@ class AuraPlayerController extends ChangeNotifier {
       if (!playing) return;
       if (sameFile &&
           sameSub &&
+          !item.isCompleted &&
           (posMs - _lastPersistedPosMs).abs() < 2000 &&
           _lastPersistedDurMs == durMs) {
         return;
@@ -1432,6 +1485,7 @@ class AuraPlayerController extends ChangeNotifier {
     final updated = item.copyWith(
       durationMs: durMs,
       lastPositionMs: posMs,
+      isCompleted: false,
       lastPlayedAt: DateTime.now(),
     );
     currentItem = updated;

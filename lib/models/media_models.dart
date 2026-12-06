@@ -361,6 +361,7 @@ class MediaItem {
   final String? externalSubtitlePath;
   final int? dandanEpisodeId;
   final bool isMissing;
+  final bool isCompleted;
 
   const MediaItem({
     required this.id,
@@ -374,6 +375,7 @@ class MediaItem {
     this.externalSubtitlePath,
     this.dandanEpisodeId,
     this.isMissing = false,
+    this.isCompleted = false,
   });
 
   MediaItem copyWith({
@@ -383,6 +385,7 @@ class MediaItem {
     String? externalSubtitlePath,
     int? dandanEpisodeId,
     bool? isMissing,
+    bool? isCompleted,
   }) {
     return MediaItem(
       id: id,
@@ -396,6 +399,7 @@ class MediaItem {
       externalSubtitlePath: externalSubtitlePath ?? this.externalSubtitlePath,
       dandanEpisodeId: dandanEpisodeId ?? this.dandanEpisodeId,
       isMissing: isMissing ?? this.isMissing,
+      isCompleted: isCompleted ?? this.isCompleted,
     );
   }
 
@@ -411,6 +415,7 @@ class MediaItem {
         'externalSubtitlePath': externalSubtitlePath,
         'dandanEpisodeId': dandanEpisodeId,
         'isMissing': isMissing,
+        'isCompleted': isCompleted,
       };
 
   factory MediaItem.fromJson(Map<String, dynamic> json) => MediaItem(
@@ -430,6 +435,7 @@ class MediaItem {
         externalSubtitlePath: json['externalSubtitlePath'] as String?,
         dandanEpisodeId: (json['dandanEpisodeId'] as num?)?.toInt(),
         isMissing: json['isMissing'] as bool? ?? false,
+        isCompleted: json['isCompleted'] as bool? ?? false,
       );
 }
 
