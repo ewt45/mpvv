@@ -1,16 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import '../controllers/app_controller.dart';
-import '../models/media_models.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
+import '../../../models/media_models.dart';
 
 class MpvSettingsSheet extends StatefulWidget {
-  final AuraAppController controller;
+  final HomeViewModel viewModel;
   final VoidCallback? onApplied;
   final bool includeAppPreferences;
 
   const MpvSettingsSheet({
     super.key,
-    required this.controller,
+    required this.viewModel,
     this.onApplied,
     this.includeAppPreferences = false,
   });
@@ -26,7 +26,7 @@ class _MpvSettingsSheetState extends State<MpvSettingsSheet> {
   void initState() {
     super.initState();
     _confController = TextEditingController(
-      text: widget.controller.preferences.rawMpvConf,
+      text: widget.viewModel.preferences.rawMpvConf,
     );
   }
 
@@ -39,9 +39,9 @@ class _MpvSettingsSheetState extends State<MpvSettingsSheet> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: widget.viewModel,
       builder: (context, _) {
-        final c = widget.controller;
+        final c = widget.viewModel;
         final prefs = c.preferences;
         final f = prefs.filters;
 

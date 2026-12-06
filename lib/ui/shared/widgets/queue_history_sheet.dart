@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
-import '../controllers/app_controller.dart';
-import '../controllers/player_controller.dart';
-import '../models/media_models.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
+import '../../player/viewmodels/player_viewmodel.dart';
+import '../../../models/media_models.dart';
 
 class QueueAddSplitButton extends StatelessWidget {
-  final AuraAppController controller;
+  final HomeViewModel viewModel;
   final VoidCallback onMediaOpened;
 
   const QueueAddSplitButton({
     super.key,
-    required this.controller,
+    required this.viewModel,
     required this.onMediaOpened,
   });
 
@@ -27,7 +27,7 @@ class QueueAddSplitButton extends StatelessWidget {
           children: [
             InkWell(
               onTap: () async {
-                final opened = await controller.pickFiles();
+                final opened = await viewModel.pickFiles();
                 if (opened) {
                   onMediaOpened();
                 }
@@ -60,7 +60,7 @@ class QueueAddSplitButton extends StatelessWidget {
               offset: const Offset(0, 34),
               onSelected: (value) async {
                 if (value == 'folder') {
-                  final opened = await controller.pickFolder();
+                  final opened = await viewModel.pickFolder();
                   if (opened) {
                     onMediaOpened();
                   }
@@ -99,8 +99,8 @@ class QueueAddSplitButton extends StatelessWidget {
 }
 
 class QueueHistorySheet extends StatefulWidget {
-  final AuraAppController appController;
-  final AuraPlayerController? playerController;
+  final HomeViewModel homeViewModel;
+  final PlayerViewModel? playerViewModel;
   final int tabIndex;
   final ValueChanged<int> onTabChanged;
   final VoidCallback onMediaOpened;
@@ -108,8 +108,8 @@ class QueueHistorySheet extends StatefulWidget {
 
   const QueueHistorySheet({
     super.key,
-    required this.appController,
-    this.playerController,
+    required this.homeViewModel,
+    this.playerViewModel,
     required this.tabIndex,
     required this.onTabChanged,
     required this.onMediaOpened,
@@ -151,7 +151,7 @@ class _QueueHistorySheetState extends State<QueueHistorySheet>
 
   Future<void> _showSaveQueueDialog(
     BuildContext context,
-    AuraAppController c,
+    HomeViewModel c,
   ) async {
     final activeSaved = c.activeSavedQueue;
     final ctrl = TextEditingController(
@@ -192,8 +192,8 @@ class _QueueHistorySheetState extends State<QueueHistorySheet>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final c = widget.appController;
-    final pCtrl = widget.playerController;
+    final c = widget.homeViewModel;
+    final pCtrl = widget.playerViewModel;
     final listenable =
         pCtrl != null ? Listenable.merge([c, pCtrl]) : c;
 
@@ -416,7 +416,7 @@ class _QueueHistorySheetState extends State<QueueHistorySheet>
                   const SizedBox(width: 8),
                   if (tabIndex == 0) ...[
                     QueueAddSplitButton(
-                      controller: c,
+                      viewModel: c,
                       onMediaOpened: widget.onMediaOpened,
                     ),
                     const SizedBox(width: 4),

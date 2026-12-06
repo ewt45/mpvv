@@ -1,7 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import '../controllers/player_controller.dart';
-import '../models/media_models.dart';
+import '../viewmodels/player_viewmodel.dart';
+import '../../../models/media_models.dart';
 
 enum ControlPopupKind { more, volume, speed, loopMode }
 
@@ -108,14 +108,14 @@ class _LoopModeMenuItem extends StatelessWidget {
 }
 
 class PlayerMoreMenuPopup extends StatelessWidget {
-  final AuraPlayerController controller;
+  final PlayerViewModel viewModel;
   final PlayerDrawerKind? activeDrawer;
   final VoidCallback onClosePopup;
   final ValueChanged<PlayerDrawerKind> onToggleDrawer;
 
   const PlayerMoreMenuPopup({
     super.key,
-    required this.controller,
+    required this.viewModel,
     required this.activeDrawer,
     required this.onClosePopup,
     required this.onToggleDrawer,
@@ -141,7 +141,7 @@ class PlayerMoreMenuPopup extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ValueListenableBuilder<bool>(
-              valueListenable: controller.statsOverlayVisible,
+              valueListenable: viewModel.statsOverlayVisible,
               builder: (context, statsOpen, _) => _MoreMenuItem(
                 icon: Icons.analytics_outlined,
                 label: '实时性能调试浮层 (I)',
@@ -149,7 +149,7 @@ class PlayerMoreMenuPopup extends StatelessWidget {
                 cs: cs,
                 onTap: () {
                   onClosePopup();
-                  controller.toggleStatsOverlay();
+                  viewModel.toggleStatsOverlay();
                 },
               ),
             ),
@@ -161,7 +161,7 @@ class PlayerMoreMenuPopup extends StatelessWidget {
               cs: cs,
               onTap: () {
                 onClosePopup();
-                controller.enterPictureInPicture();
+                viewModel.enterPictureInPicture();
               },
             ),
             Divider(height: 1, color: dividerColor),
@@ -239,9 +239,9 @@ class _MoreMenuItem extends StatelessWidget {
 }
 
 class PlayerVolumePopup extends StatefulWidget {
-  final AuraPlayerController controller;
+  final PlayerViewModel viewModel;
 
-  const PlayerVolumePopup({super.key, required this.controller});
+  const PlayerVolumePopup({super.key, required this.viewModel});
 
   @override
   State<PlayerVolumePopup> createState() => _PlayerVolumePopupState();
@@ -253,7 +253,7 @@ class _PlayerVolumePopupState extends State<PlayerVolumePopup> {
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.controller;
+    final c = widget.viewModel;
     final cs = Theme.of(context).colorScheme;
     final muted = c.isMuted;
     final vol = c.volume.clamp(0.0, 150.0);

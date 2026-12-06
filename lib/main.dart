@@ -8,9 +8,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as sqflite_ffi;
 import 'package:window_manager/window_manager.dart';
-import 'controllers/app_controller.dart';
-import 'screens/home_screen.dart';
 import 'services/audio_handler.dart';
+import 'ui/home/home_screen.dart';
+import 'ui/home/viewmodels/home_viewmodel.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,10 +21,10 @@ Future<void> main(List<String> args) async {
     sqflite.databaseFactory = sqflite_ffi.databaseFactoryFfi;
   }
 
-  final controller = AuraAppController();
-  await controller.initialize();
+  final viewModel = HomeViewModel();
+  await viewModel.initialize();
 
-  if (Platform.isAndroid && controller.preferences.backgroundAudioEnabled) {
+  if (Platform.isAndroid && viewModel.preferences.backgroundAudioEnabled) {
     try {
       final handler = await AudioService.init(
         builder: () => AuraAudioHandler(),
@@ -34,7 +34,7 @@ Future<void> main(List<String> args) async {
           androidNotificationOngoing: true,
         ),
       );
-      controller.audioHandler = handler;
+      viewModel.audioHandler = handler;
     } catch (_) {}
   }
 
@@ -52,7 +52,7 @@ Future<void> main(List<String> args) async {
 
   runApp(
     AuraMpvApp(
-      controller: controller,
+      viewModel: viewModel,
       initialLightDynamic: initialLightDynamic,
       initialDarkDynamic: initialDarkDynamic,
       initialMediaPath: initialMediaPath,
@@ -97,14 +97,14 @@ Future<(ColorScheme?, ColorScheme?)> _resolveInitialDynamicSchemes() async {
 }
 
 class AuraMpvApp extends StatefulWidget {
-  final AuraAppController controller;
+  final HomeViewModel viewModel;
   final ColorScheme? initialLightDynamic;
   final ColorScheme? initialDarkDynamic;
   final String? initialMediaPath;
 
   const AuraMpvApp({
     super.key,
-    required this.controller,
+    required this.viewModel,
     this.initialLightDynamic,
     this.initialDarkDynamic,
     this.initialMediaPath,
@@ -123,7 +123,7 @@ class _AuraMpvAppState extends State<AuraMpvApp> {
     super.initState();
     _lifecycleListener = AppLifecycleListener(
       onExitRequested: () async {
-        await widget.controller.shutdown();
+        await widget.viewModel.shutdown();
         return AppExitResponse.exit;
       },
     );
@@ -146,7 +146,7 @@ class _AuraMpvAppState extends State<AuraMpvApp> {
 
       window.addListener((event) {
         if (event is WindowCloseRequestedEvent) {
-          if (widget.controller.isDisposed) {
+          if (widget.viewModel.isDisposed) {
             return;
           }
           // Cancel immediate GTK/OpenGL teardown while libmpv & Video texture
@@ -163,7 +163,7 @@ class _AuraMpvAppState extends State<AuraMpvApp> {
 
   Future<void> _shutdownAndCloseWindow() async {
     try {
-      await widget.controller.shutdown();
+      await widget.viewModel.shutdown();
     } finally {
       try {
         WindowManager.instance.getCurrent()?.close();
@@ -180,9 +180,9 @@ class _AuraMpvAppState extends State<AuraMpvApp> {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<(int, bool)>(
-      valueListenable: widget.controller.themeConfigNotifier,
+      valueListenable: widget.viewModel.themeConfigNotifier,
       child: HomeScreen(
-        controller: widget.controller,
+        viewModel: widget.viewModel,
         initialMediaPath: widget.initialMediaPath,
       ),
       builder: (context, themeCfg, homeChild) {

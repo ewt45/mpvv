@@ -1,13 +1,13 @@
 import 'package:material_ui/material_ui.dart';
-import '../controllers/player_controller.dart';
+import '../viewmodels/player_viewmodel.dart';
 
 class PlayerSeekbar extends StatelessWidget {
-  final AuraPlayerController controller;
+  final PlayerViewModel viewModel;
   final VoidCallback onSeekStart;
 
   const PlayerSeekbar({
     super.key,
-    required this.controller,
+    required this.viewModel,
     required this.onSeekStart,
   });
 
@@ -21,16 +21,16 @@ class PlayerSeekbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<Duration>(
-      valueListenable: controller.positionNotifier,
+      valueListenable: viewModel.positionNotifier,
       builder: (context, pos, _) {
-        final totalMs = controller.duration.inMilliseconds.clamp(1, 1 << 31);
+        final totalMs = viewModel.duration.inMilliseconds.clamp(1, 1 << 31);
         final posMs = pos.inMilliseconds.clamp(0, totalMs);
-        final hasDuration = controller.duration.inMilliseconds > 0;
-        final startFrac = (hasDuration && controller.clipStart != null)
-            ? (controller.clipStart!.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        final hasDuration = viewModel.duration.inMilliseconds > 0;
+        final startFrac = (hasDuration && viewModel.clipStart != null)
+            ? (viewModel.clipStart!.inMilliseconds / totalMs).clamp(0.0, 1.0)
             : null;
-        final endFrac = (hasDuration && controller.clipEnd != null)
-            ? (controller.clipEnd!.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        final endFrac = (hasDuration && viewModel.clipEnd != null)
+            ? (viewModel.clipEnd!.inMilliseconds / totalMs).clamp(0.0, 1.0)
             : null;
 
         return Row(
@@ -51,12 +51,12 @@ class PlayerSeekbar extends StatelessWidget {
                 endFrac: endFrac,
                 onChanged: (v) {
                   onSeekStart();
-                  controller.player.seek(Duration(milliseconds: v.round()));
+                  viewModel.player.seek(Duration(milliseconds: v.round()));
                 },
               ),
             ),
             Text(
-              _formatTime(controller.duration),
+              _formatTime(viewModel.duration),
               style: const TextStyle(
                 color: Colors.white70,
                 fontSize: 12,

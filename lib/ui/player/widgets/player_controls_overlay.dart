@@ -4,20 +4,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import '../controllers/app_controller.dart';
-import '../controllers/player_controller.dart';
-import '../models/media_models.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
+import '../viewmodels/player_viewmodel.dart';
+import '../../../models/media_models.dart';
+import '../../shared/widgets/queue_history_sheet.dart';
 import 'app_settings_sheet.dart';
 import 'clip_export_sheet.dart';
 import 'player_controls_popups.dart';
 import 'player_seekbar.dart';
-import 'queue_history_sheet.dart';
 import 'shortcut_utils.dart';
 import 'tracks_chapters_sheet.dart';
 
 class PlayerControlsOverlay extends StatefulWidget {
-  final AuraAppController appController;
-  final AuraPlayerController controller;
+  final HomeViewModel homeViewModel;
+  final PlayerViewModel viewModel;
   final bool visible;
   final ValueChanged<bool> onVisibilityChanged;
   final Future<void> Function() onStopMedia;
@@ -34,8 +34,8 @@ class PlayerControlsOverlay extends StatefulWidget {
 
   const PlayerControlsOverlay({
     super.key,
-    required this.appController,
-    required this.controller,
+    required this.homeViewModel,
+    required this.viewModel,
     required this.visible,
     required this.onVisibilityChanged,
     required this.onStopMedia,
@@ -190,7 +190,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     });
   }
 
-  void _togglePlayWithFeedback(AuraPlayerController c) {
+  void _togglePlayWithFeedback(PlayerViewModel c) {
     final willPlay = !c.playing;
     c.player.playOrPause();
     _showHudFeedback(willPlay ? '播放' : '暂停');
@@ -231,14 +231,14 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     }
 
     if (wasActive && restoreRate && origin != null) {
-      widget.controller.setPlaybackRate(origin);
+      widget.viewModel.setPlaybackRate(origin);
       if (showRestoredHud && mounted) {
         _showHudFeedback('恢复 ${origin.toStringAsFixed(1)}x');
       }
     }
   }
 
-  void _startSeekBoost(AuraPlayerController c, String combo, LogicalKeyboardKey key) {
+  void _startSeekBoost(PlayerViewModel c, String combo, LogicalKeyboardKey key) {
     if (_heldBoostCombo != null) return;
     _heldBoostCombo = combo;
     _heldBoostBaseKey = canonicalBaseKeyName(key);
@@ -256,7 +256,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     });
   }
 
-  ShortcutBinding? _findMatchedShortcut(AuraPlayerController c, String combo) {
+  ShortcutBinding? _findMatchedShortcut(PlayerViewModel c, String combo) {
     for (final b in c.preferences.shortcuts) {
       if (b.layer == ShortcutLayer.app && b.keyCombo == combo) return b;
     }
@@ -270,7 +270,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     if (widget.visible && _isRecordingShortcut) return KeyEventResult.ignored;
 
     final key = event.logicalKey;
-    final c = widget.controller;
+    final c = widget.viewModel;
 
     if (event is KeyUpEvent) {
       return _handleBoostKeyUp(c, key);
@@ -311,7 +311,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     return KeyEventResult.ignored;
   }
 
-  KeyEventResult _handleBoostKeyUp(AuraPlayerController c, LogicalKeyboardKey key) {
+  KeyEventResult _handleBoostKeyUp(PlayerViewModel c, LogicalKeyboardKey key) {
     if (_heldBoostBaseKey == null ||
         canonicalBaseKeyName(key) != _heldBoostBaseKey) {
       return KeyEventResult.ignored;
@@ -326,7 +326,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   }
 
   KeyEventResult _handleAppShortcut(
-    AuraPlayerController c,
+    PlayerViewModel c,
     KeyEvent event,
     LogicalKeyboardKey key,
     String combo,
@@ -401,13 +401,13 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   // --- Stage Pointer / Gesture Input ---
 
-  Widget _buildStageInputLayer(AuraPlayerController c) {
+  Widget _buildStageInputLayer(PlayerViewModel c) {
     return _isDesktopPlatform
         ? _buildDesktopStageInput(c)
         : _buildTouchStageInput(c);
   }
 
-  Widget _buildDesktopStageInput(AuraPlayerController c) {
+  Widget _buildDesktopStageInput(PlayerViewModel c) {
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: (event) {
@@ -467,7 +467,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildTouchStageInput(AuraPlayerController c) {
+  Widget _buildTouchStageInput(PlayerViewModel c) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControlsVisibility,
@@ -530,7 +530,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.controller;
+    final c = widget.viewModel;
     final cs = Theme.of(context).colorScheme;
     final hudMessage = _persistentHudMessage ?? _gestureFeedback;
 
@@ -580,7 +580,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildControlsLayer(AuraPlayerController c, ColorScheme cs) {
+  Widget _buildControlsLayer(PlayerViewModel c, ColorScheme cs) {
     return Positioned.fill(
       child: Offstage(
         offstage: _controlsOffstage,
@@ -634,7 +634,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   }
 
   Widget _buildControlsStack(
-    AuraPlayerController c,
+    PlayerViewModel c,
     ColorScheme cs,
     BoxConstraints constraints,
   ) {
@@ -699,7 +699,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildTopBarScrim(AuraPlayerController c) {
+  Widget _buildTopBarScrim(PlayerViewModel c) {
     return _wrapControlBarrier(
       onTap: _closePopup,
       child: Container(
@@ -743,7 +743,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildBottomBarScrim(AuraPlayerController c, ColorScheme cs) {
+  Widget _buildBottomBarScrim(PlayerViewModel c, ColorScheme cs) {
     return _wrapControlBarrier(
       onTap: _closePopup,
       child: Container(
@@ -763,7 +763,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            PlayerSeekbar(controller: c, onSeekStart: _closePopup),
+            PlayerSeekbar(viewModel: c, onSeekStart: _closePopup),
             _buildTransportControls(c, cs),
           ],
         ),
@@ -771,7 +771,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildTransportControls(AuraPlayerController c, ColorScheme cs) {
+  Widget _buildTransportControls(PlayerViewModel c, ColorScheme cs) {
     return SizedBox(
       width: double.infinity,
       child: Wrap(
@@ -786,7 +786,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildPlaybackButtons(AuraPlayerController c) {
+  Widget _buildPlaybackButtons(PlayerViewModel c) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -874,7 +874,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
     );
   }
 
-  Widget _buildUtilityButtons(AuraPlayerController c, ColorScheme cs) {
+  Widget _buildUtilityButtons(PlayerViewModel c, ColorScheme cs) {
     final activeBg = Colors.white.withValues(alpha: 0.16);
     final isMoreHighlighted = _activePopup == ControlPopupKind.more ||
         widget.activeDrawer == PlayerDrawerKind.clip ||
@@ -991,7 +991,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   }
 
   Widget _buildAnchoredPopup(
-    AuraPlayerController c,
+    PlayerViewModel c,
     ColorScheme cs,
     ControlPopupKind activeKind,
     Rect anchor,
@@ -1012,12 +1012,12 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
 
     final popupChild = switch (activeKind) {
       ControlPopupKind.more => PlayerMoreMenuPopup(
-          controller: c,
+          viewModel: c,
           activeDrawer: widget.activeDrawer,
           onClosePopup: _closePopup,
           onToggleDrawer: widget.onToggleDrawer,
         ),
-      ControlPopupKind.volume => PlayerVolumePopup(controller: c),
+      ControlPopupKind.volume => PlayerVolumePopup(viewModel: c),
       ControlPopupKind.speed => SpeedRulerPopup(
           rate: c.rate,
           onChanged: c.setPlaybackRate,
@@ -1040,7 +1040,7 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
   }
 
   Widget _buildRightDrawerPanel(
-    AuraPlayerController c,
+    PlayerViewModel c,
     ColorScheme cs,
     PlayerDrawerKind kind,
   ) {
@@ -1092,24 +1092,24 @@ class _PlayerControlsOverlayState extends State<PlayerControlsOverlay> {
             const Divider(height: 1),
             Expanded(
               child: switch (kind) {
-                PlayerDrawerKind.tracks => TracksChaptersSheet(controller: c),
+                PlayerDrawerKind.tracks => TracksChaptersSheet(viewModel: c),
                 PlayerDrawerKind.clip => ClipExportSheet(
-                    controller: c,
+                    viewModel: c,
                     onStartManualCrop: () {
                       c.setManualCropSelecting(true);
                       widget.onVisibilityChanged(false);
                     },
                   ),
                 PlayerDrawerKind.queue => QueueHistorySheet(
-                    appController: widget.appController,
-                    playerController: c,
+                    homeViewModel: widget.homeViewModel,
+                    playerViewModel: c,
                     tabIndex: _queueTabIndex,
                     onTabChanged: (idx) => setState(() => _queueTabIndex = idx),
                     onMediaOpened: widget.onMediaOpened,
                     keepOpenOnQueueItemTap: true,
                   ),
                 PlayerDrawerKind.settings => AppSettingsSheet(
-                    controller: widget.appController,
+                    viewModel: widget.homeViewModel,
                     onApplied: widget.onCloseDrawer,
                     onRecordingShortcutChanged: (recording) {
                       if (mounted) {

@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
-import '../controllers/player_controller.dart';
+import '../viewmodels/player_viewmodel.dart';
 
 class TracksChaptersSheet extends StatefulWidget {
-  final AuraPlayerController controller;
+  final PlayerViewModel viewModel;
 
-  const TracksChaptersSheet({super.key, required this.controller});
+  const TracksChaptersSheet({super.key, required this.viewModel});
 
   @override
   State<TracksChaptersSheet> createState() => _TracksChaptersSheetState();
@@ -24,9 +24,9 @@ class _TracksChaptersSheetState extends State<TracksChaptersSheet> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: widget.viewModel,
       builder: (context, _) {
-        final c = widget.controller;
+        final c = widget.viewModel;
         return Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
           child: Column(
@@ -71,7 +71,7 @@ class _TracksChaptersSheetState extends State<TracksChaptersSheet> {
     );
   }
 
-  Widget _buildTracksTab(AuraPlayerController c) {
+  Widget _buildTracksTab(PlayerViewModel c) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -162,7 +162,7 @@ class _TracksChaptersSheetState extends State<TracksChaptersSheet> {
     );
   }
 
-  Widget _buildChaptersTab(AuraPlayerController c) {
+  Widget _buildChaptersTab(PlayerViewModel c) {
     if (c.chapters.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 32),
@@ -189,7 +189,7 @@ class _TracksChaptersSheetState extends State<TracksChaptersSheet> {
     );
   }
 
-  Widget _buildDanmakuTab(AuraPlayerController c) {
+  Widget _buildDanmakuTab(PlayerViewModel c) {
     final cfg = c.danmakuConfig;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

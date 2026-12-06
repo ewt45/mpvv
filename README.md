@@ -49,8 +49,6 @@
 `packages/aurampv_ffmpeg` 基于现代 Dart **`package_ffi`**（`hook/build.dart` + `native_toolchain_c` / Native Assets）自动编译并在链接期将静态构建的 **FFmpeg 9.1**（`libavformat`、`libavcodec`、`libavfilter`、`libswscale`、`libswresample`、`libavutil`）与 **SVT-AV1 4.3.0**、**dav1d 1.5.5**、**zlib 1.4** 打包进 `libaurampv_ffmpeg.so`，不生成多余 CLI 程序或文档，且隐藏所有内部符号以免与宿主动态库冲突：
 
 ```bash
-cd flutter_player
-
 # 统一入口脚本（工作目录与产物均位于 scripts/build/ 下，必须指定一个或多个平台：linux / android / all）
 # （未传 --continue 时默认自动清理旧的编译中间目录与 .a 产物，并保留 downloads/ 压缩包与 .sha256）
 ./scripts/build_ffmpeg.sh linux
@@ -89,7 +87,6 @@ packages/aurampv_ffmpeg/prebuilt/
 ### 2. 初始化 Flutter 依赖
 
 ```bash
-cd flutter_player
 flutter pub get
 ```
 

@@ -2,19 +2,19 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import '../controllers/app_controller.dart';
-import '../controllers/player_controller.dart';
-import '../widgets/media_drop_zone.dart';
-import '../widgets/queue_history_sheet.dart';
-import 'player_screen.dart';
+import 'viewmodels/home_viewmodel.dart';
+import 'widgets/media_drop_zone.dart';
+import '../shared/widgets/queue_history_sheet.dart';
+import '../player/player_screen.dart';
+import '../player/viewmodels/player_viewmodel.dart';
 
 class HomeScreen extends StatefulWidget {
-  final AuraAppController controller;
+  final HomeViewModel viewModel;
   final String? initialMediaPath;
 
   const HomeScreen({
     super.key,
-    required this.controller,
+    required this.viewModel,
     this.initialMediaPath,
   });
 
@@ -30,14 +30,14 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    widget.controller.missingMediaNoticeNotifier
+    widget.viewModel.missingMediaNoticeNotifier
         .addListener(_onMissingMediaNotice);
 
     final startupPath = widget.initialMediaPath;
     if (startupPath != null && startupPath.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          unawaited(widget.controller.openStartupMediaPath(startupPath));
+          unawaited(widget.viewModel.openStartupMediaPath(startupPath));
         }
       });
     }
@@ -55,13 +55,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
-    widget.controller.missingMediaNoticeNotifier
+    widget.viewModel.missingMediaNoticeNotifier
         .removeListener(_onMissingMediaNotice);
     super.dispose();
   }
 
   void _onMissingMediaNotice() {
-    final notice = widget.controller.missingMediaNoticeNotifier.value;
+    final notice = widget.viewModel.missingMediaNoticeNotifier.value;
     if (!mounted || notice == null) return;
 
     final fileName = notice.fileName;
@@ -158,17 +158,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.controller;
+    final vm = widget.viewModel;
 
     return MediaDropZone(
-      onPathsDropped: (paths) => c.handleDroppedPaths(
+      onPathsDropped: (paths) => vm.handleDroppedPaths(
         paths,
         confirmOpenUnknownFiles: _confirmOpenUnknownFiles,
       ),
-      child: ValueListenableBuilder<AuraPlayerController?>(
-        valueListenable: c.activePlayerNotifier,
+      child: ValueListenableBuilder<PlayerViewModel?>(
+        valueListenable: vm.activePlayerNotifier,
         builder: (context, session, _) {
-          if (c.isShuttingDown || c.isDisposed) {
+          if (vm.isShuttingDown || vm.isDisposed) {
             return const Scaffold(
               backgroundColor: Colors.black,
               body: SizedBox.shrink(),
@@ -176,15 +176,15 @@ class _HomeScreenState extends State<HomeScreen> {
           }
           if (session != null && !session.isClosing && !session.isDisposed) {
             return PlayerScreen(
-              appController: c,
-              playerController: session,
+              homeViewModel: vm,
+              playerViewModel: session,
             );
           }
           return Scaffold(
             body: SafeArea(
               child: ListenableBuilder(
-                listenable: c,
-                builder: (context, _) => _buildEmptyPlayLanding(c),
+                listenable: vm,
+                builder: (context, _) => _buildEmptyPlayLanding(vm),
               ),
             ),
           );
@@ -193,7 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildEmptyPlayLanding(AuraAppController c) {
+  Widget _buildEmptyPlayLanding(HomeViewModel vm) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 720;
@@ -212,7 +212,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     Center(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(24, 60, 24, 24),
-                        child: _buildEmptyWelcomeCard(c),
+                        child: _buildEmptyWelcomeCard(vm),
                       ),
                     ),
                     Positioned(
@@ -226,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
               if (_landingDrawerOpen)
                 SizedBox(
                   width: drawerWidth,
-                  child: _buildLandingQueueDrawerPanel(c, isDockedWide: true),
+                  child: _buildLandingQueueDrawerPanel(vm, isDockedWide: true),
                 ),
             ],
           );
@@ -238,7 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 60, 16, 24),
-                child: _buildEmptyWelcomeCard(c),
+                child: _buildEmptyWelcomeCard(vm),
               ),
             ),
             Positioned(
@@ -261,7 +261,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 right: 0,
                 bottom: 0,
                 width: drawerWidth,
-                child: _buildLandingQueueDrawerPanel(c, isDockedWide: false),
+                child: _buildLandingQueueDrawerPanel(vm, isDockedWide: false),
               ),
             ],
           ],
@@ -290,7 +290,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildLandingQueueDrawerPanel(
-    AuraAppController c, {
+    HomeViewModel vm, {
     required bool isDockedWide,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -333,8 +333,8 @@ class _HomeScreenState extends State<HomeScreen> {
           const Divider(height: 1),
           Expanded(
             child: QueueHistorySheet(
-              appController: c,
-              playerController: c.activePlayer,
+              homeViewModel: vm,
+              playerViewModel: vm.activePlayer,
               tabIndex: _landingQueueTabIndex,
               onTabChanged: (idx) =>
                   setState(() => _landingQueueTabIndex = idx),
@@ -346,7 +346,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildEmptyWelcomeCard(AuraAppController c) {
+  Widget _buildEmptyWelcomeCard(HomeViewModel vm) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 480),
       child: Card.outlined(
@@ -380,18 +380,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 alignment: WrapAlignment.center,
                 children: [
                   FilledButton.icon(
-                    onPressed: () async => c.pickFiles(),
+                    onPressed: () async => vm.pickFiles(),
                     icon: const Icon(Icons.file_open),
                     label: const Text('打开媒体文件'),
                   ),
                   FilledButton.tonalIcon(
-                    onPressed: () async => c.pickFolder(),
+                    onPressed: () async => vm.pickFolder(),
                     icon: const Icon(Icons.folder_open),
                     label: const Text('扫描文件夹'),
                   ),
-                  if (c.history.isNotEmpty)
+                  if (vm.history.isNotEmpty)
                     OutlinedButton.icon(
-                      onPressed: () async => c.resumeLastPlayback(),
+                      onPressed: () async => vm.resumeLastPlayback(),
                       icon: const Icon(Icons.history),
                       label: const Text('继续上次播放'),
                     ),

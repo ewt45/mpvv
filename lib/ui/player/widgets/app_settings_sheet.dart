@@ -1,19 +1,19 @@
 import 'package:aurampv_ffmpeg/aurampv_ffmpeg.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import '../controllers/app_controller.dart';
-import '../models/media_models.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
+import '../../../models/media_models.dart';
 import 'mpv_settings_sheet.dart';
 import 'shortcut_utils.dart';
 
 class AppSettingsSheet extends StatefulWidget {
-  final AuraAppController controller;
+  final HomeViewModel viewModel;
   final VoidCallback? onApplied;
   final ValueChanged<bool>? onRecordingShortcutChanged;
 
   const AppSettingsSheet({
     super.key,
-    required this.controller,
+    required this.viewModel,
     this.onApplied,
     this.onRecordingShortcutChanged,
   });
@@ -54,7 +54,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
   }
 
   Future<void> _assignShortcutCombo(String bindingId, String combo) async {
-    final c = widget.controller;
+    final c = widget.viewModel;
     final current = c.preferences.shortcuts;
     final updated = current.map((item) {
       if (item.id == bindingId) {
@@ -77,7 +77,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
       return;
     }
 
-    final shortcuts = widget.controller.preferences.shortcuts;
+    final shortcuts = widget.viewModel.preferences.shortcuts;
     ShortcutBinding? targetItem;
     ShortcutBinding? conflictItem;
     for (final item in shortcuts) {
@@ -125,7 +125,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
     String? label,
     String? mpvCommand,
   }) async {
-    final c = widget.controller;
+    final c = widget.viewModel;
     final updated = c.preferences.shortcuts
         .map(
           (item) => item.id == target.id
@@ -137,7 +137,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
   }
 
   Future<void> _deleteMpvBinding(String id) async {
-    final c = widget.controller;
+    final c = widget.viewModel;
     final updated =
         c.preferences.shortcuts.where((item) => item.id != id).toList();
     await c.updatePreferences(c.preferences.copyWith(shortcuts: updated));
@@ -224,7 +224,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
 
     if (confirmed != true || nextCmd.isEmpty) return;
 
-    final c = widget.controller;
+    final c = widget.viewModel;
     if (existing != null) {
       await _updateMpvBinding(
         existing,
@@ -269,9 +269,9 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: widget.viewModel,
       builder: (context, _) {
-        final c = widget.controller;
+        final c = widget.viewModel;
         final prefs = c.preferences;
 
         return Column(
@@ -310,7 +310,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                 0 => _buildGeneralTab(context, c, prefs),
                 1 => _buildShortcutsTab(context, c, prefs),
                 _ => MpvSettingsSheet(
-                    controller: c,
+                    viewModel: c,
                     includeAppPreferences: false,
                     onApplied: widget.onApplied,
                   ),
@@ -324,7 +324,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
 
   Widget _buildGeneralTab(
     BuildContext context,
-    AuraAppController c,
+    HomeViewModel c,
     MpvPreferences prefs,
   ) {
     final cs = Theme.of(context).colorScheme;
@@ -577,7 +577,7 @@ $nativeSummary
 
   Widget _buildShortcutsTab(
     BuildContext context,
-    AuraAppController c,
+    HomeViewModel c,
     MpvPreferences prefs,
   ) {
     final cs = Theme.of(context).colorScheme;

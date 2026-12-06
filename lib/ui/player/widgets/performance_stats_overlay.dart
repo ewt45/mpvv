@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import '../models/media_models.dart';
+import '../../../models/media_models.dart';
 
 class PerformanceStatsOverlay extends StatelessWidget {
   final ValueListenable<bool> visibleListenable;

@@ -4,12 +4,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import '../models/media_models.dart';
-import '../services/audio_handler.dart';
-import '../services/storage_service.dart';
-import 'player_controller.dart';
+import '../../../models/media_models.dart';
+import '../../../services/audio_handler.dart';
+import '../../../services/storage_service.dart';
+import '../../player/viewmodels/player_viewmodel.dart';
 
-class AuraAppController extends ChangeNotifier {
+class HomeViewModel extends ChangeNotifier {
   static const videoExts = <String>{
     '.mp4',
     '.mkv',
@@ -50,8 +50,8 @@ class AuraAppController extends ChangeNotifier {
 
   final ValueNotifier<(int, bool)> themeConfigNotifier =
       ValueNotifier<(int, bool)>((0xFFC83E4D, true));
-  final ValueNotifier<AuraPlayerController?> activePlayerNotifier =
-      ValueNotifier<AuraPlayerController?>(null);
+  final ValueNotifier<PlayerViewModel?> activePlayerNotifier =
+      ValueNotifier<PlayerViewModel?>(null);
   final ValueNotifier<({int seq, String path, String fileName})?>
       missingMediaNoticeNotifier = ValueNotifier(null);
 
@@ -64,7 +64,7 @@ class AuraAppController extends ChangeNotifier {
   bool _isDisposed = false;
   bool _superDisposed = false;
 
-  AuraPlayerController? get activePlayer => activePlayerNotifier.value;
+  PlayerViewModel? get activePlayer => activePlayerNotifier.value;
   bool get hasActivePlayer =>
       activePlayerNotifier.value != null &&
       _shutdownFuture == null &&
@@ -111,12 +111,12 @@ class AuraAppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  AuraPlayerController _ensurePlayerSession() {
+  PlayerViewModel _ensurePlayerSession() {
     final existing = activePlayerNotifier.value;
     if (existing != null && !existing.isClosing && !existing.isDisposed) {
       return existing;
     }
-    final session = AuraPlayerController(app: this);
+    final session = PlayerViewModel(app: this);
     audioHandler?.attachPlayer(session.player);
     audioHandler?.onSkipNext = () => unawaited(session.playNext());
     audioHandler?.onSkipPrevious = () => unawaited(session.playPrevious());
@@ -140,7 +140,7 @@ class AuraAppController extends ChangeNotifier {
     });
   }
 
-  Future<void> _performCloseSession(AuraPlayerController session) async {
+  Future<void> _performCloseSession(PlayerViewModel session) async {
     await session.prepareForUnmount();
     if (!_superDisposed) {
       if (identical(activePlayerNotifier.value, session)) {

@@ -10,15 +10,15 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
-import '../models/media_models.dart';
-import '../services/dandanplay_service.dart';
-import '../services/ffmpeg_service.dart';
-import 'app_controller.dart';
+import '../../../models/media_models.dart';
+import '../../../services/dandanplay_service.dart';
+import '../../../services/ffmpeg_service.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
 
-/// Dedicated playback-session controller scoped to the active PlayerScreen.
+/// Dedicated playback-session ViewModel scoped to the active PlayerScreen.
 /// Created when entering playback and disposed when stopping/exiting to home.
-class AuraPlayerController extends ChangeNotifier {
-  final AuraAppController app;
+class PlayerViewModel extends ChangeNotifier {
+  final HomeViewModel app;
 
   late final Player player;
   late final VideoController videoController;
@@ -130,7 +130,7 @@ class AuraPlayerController extends ChangeNotifier {
     return active ?? chapters.first;
   }
 
-  AuraPlayerController({required this.app}) {
+  PlayerViewModel({required this.app}) {
     final prefs = app.preferences;
     clipFormat = prefs.clipFormat;
     clipCrf = prefs.clipCrf.clamp(18, 42);

@@ -1,17 +1,17 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import '../controllers/player_controller.dart';
-import '../models/media_models.dart';
-import '../services/ffmpeg_service.dart';
+import '../viewmodels/player_viewmodel.dart';
+import '../../../models/media_models.dart';
+import '../../../services/ffmpeg_service.dart';
 
 class ClipExportSheet extends StatefulWidget {
-  final AuraPlayerController controller;
+  final PlayerViewModel viewModel;
   final VoidCallback? onStartManualCrop;
 
   const ClipExportSheet({
     super.key,
-    required this.controller,
+    required this.viewModel,
     this.onStartManualCrop,
   });
 
@@ -43,7 +43,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   @override
   void initState() {
     super.initState();
-    final c = widget.controller;
+    final c = widget.viewModel;
     _topCtrl = TextEditingController(
       text: c.clipCrop.top > 0 ? c.clipCrop.top.toString() : '',
     );
@@ -141,7 +141,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     final normalized = nextVal == -2
         ? -2
         : (nextVal <= 0 ? 0 : nextVal.clamp(1, 16384).toInt());
-    final c = widget.controller;
+    final c = widget.viewModel;
     if (normalized != c.clipTargetWidth) {
       _applyWidthChange(c, normalized);
     }
@@ -158,13 +158,13 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     final normalized = nextVal == -2
         ? -2
         : (nextVal <= 0 ? 0 : nextVal.clamp(1, 16384).toInt());
-    final c = widget.controller;
+    final c = widget.viewModel;
     if (normalized != c.clipTargetHeight) {
       _applyHeightChange(c, normalized);
     }
   }
 
-  void _applyWidthChange(AuraPlayerController c, int newWidth) {
+  void _applyWidthChange(PlayerViewModel c, int newWidth) {
     if (c.clipAspectLinked) {
       _lastSyncedWidth = newWidth;
       _lastSyncedHeight = -2;
@@ -176,7 +176,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     }
   }
 
-  void _applyHeightChange(AuraPlayerController c, int newHeight) {
+  void _applyHeightChange(PlayerViewModel c, int newHeight) {
     if (c.clipAspectLinked) {
       _lastSyncedWidth = -2;
       _lastSyncedHeight = newHeight;
@@ -188,7 +188,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     }
   }
 
-  void _onWidthPresetSelected(AuraPlayerController c, int? selected) {
+  void _onWidthPresetSelected(PlayerViewModel c, int? selected) {
     if (selected == null) return;
     _setDimensionTextSilently(
       _widthCtrl,
@@ -198,7 +198,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     _applyWidthChange(c, selected);
   }
 
-  void _onHeightPresetSelected(AuraPlayerController c, int? selected) {
+  void _onHeightPresetSelected(PlayerViewModel c, int? selected) {
     if (selected == null) return;
     _setDimensionTextSilently(
       _heightCtrl,
@@ -208,7 +208,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     _applyHeightChange(c, selected);
   }
 
-  void _syncExternalValues(AuraPlayerController c) {
+  void _syncExternalValues(PlayerViewModel c) {
     _syncIntController(_topCtrl, c.clipCrop.top);
     _syncIntController(_bottomCtrl, c.clipCrop.bottom);
     _syncIntController(_leftCtrl, c.clipCrop.left);
@@ -244,7 +244,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   }
 
   void _updateCropMargin(
-    AuraPlayerController c, {
+    PlayerViewModel c, {
     int? top,
     int? bottom,
     int? left,
@@ -278,7 +278,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     };
   }
 
-  Future<void> _handleExport(AuraPlayerController c) async {
+  Future<void> _handleExport(PlayerViewModel c) async {
     await c.runClipExport();
 
     if (c.exportNeedsFolderPick && mounted) {
@@ -311,7 +311,7 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
     }
   }
 
-  Future<void> _handleOpenExportDirectory(AuraPlayerController c) async {
+  Future<void> _handleOpenExportDirectory(PlayerViewModel c) async {
     final fallbackPath = await c.openExportDirectory();
     if (fallbackPath == null || !mounted) return;
     await showDialog<void>(
@@ -461,9 +461,9 @@ class _ClipExportSheetState extends State<ClipExportSheet> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: widget.viewModel,
       builder: (context, _) {
-        final c = widget.controller;
+        final c = widget.viewModel;
         _syncExternalValues(c);
 
         final cs = Theme.of(context).colorScheme;

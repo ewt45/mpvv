@@ -3,5 +3,6 @@ analyzer:
     - build/**
     - android/**
     - linux/**
+    - web/**
 formatter:
   page_width: 100

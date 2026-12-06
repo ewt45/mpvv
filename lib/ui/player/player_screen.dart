@@ -2,22 +2,22 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
-import '../controllers/app_controller.dart';
-import '../controllers/player_controller.dart';
-import '../models/media_models.dart';
-import '../widgets/danmaku_overlay.dart';
-import '../widgets/performance_stats_overlay.dart';
-import '../widgets/player_controls_overlay.dart';
-import '../widgets/video_crop_overlay.dart';
+import '../../models/media_models.dart';
+import '../home/viewmodels/home_viewmodel.dart';
+import 'viewmodels/player_viewmodel.dart';
+import 'widgets/danmaku_overlay.dart';
+import 'widgets/performance_stats_overlay.dart';
+import 'widgets/player_controls_overlay.dart';
+import 'widgets/video_crop_overlay.dart';
 
 class PlayerScreen extends StatefulWidget {
-  final AuraAppController appController;
-  final AuraPlayerController playerController;
+  final HomeViewModel homeViewModel;
+  final PlayerViewModel playerViewModel;
 
   const PlayerScreen({
     super.key,
-    required this.appController,
-    required this.playerController,
+    required this.homeViewModel,
+    required this.playerViewModel,
   });
 
   @override
@@ -34,31 +34,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     final pendingNotice =
-        widget.playerController.playerAlertNoticeNotifier.value;
+        widget.playerViewModel.playerAlertNoticeNotifier.value;
     if (pendingNotice != null) {
       _controlsVisible = true;
       if (pendingNotice.openQueueDrawer) {
         _activeDrawer = PlayerDrawerKind.queue;
       }
     }
-    widget.playerController.playerAlertNoticeNotifier
+    widget.playerViewModel.playerAlertNoticeNotifier
         .addListener(_onPlayerAlertNotice);
   }
 
   @override
   void didUpdateWidget(covariant PlayerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.playerController, widget.playerController)) {
-      oldWidget.playerController.playerAlertNoticeNotifier
+    if (!identical(oldWidget.playerViewModel, widget.playerViewModel)) {
+      oldWidget.playerViewModel.playerAlertNoticeNotifier
           .removeListener(_onPlayerAlertNotice);
-      widget.playerController.playerAlertNoticeNotifier
+      widget.playerViewModel.playerAlertNoticeNotifier
           .addListener(_onPlayerAlertNotice);
     }
   }
 
   @override
   void dispose() {
-    widget.playerController.playerAlertNoticeNotifier
+    widget.playerViewModel.playerAlertNoticeNotifier
         .removeListener(_onPlayerAlertNotice);
     if (_isFullscreen && Platform.isLinux) {
       try {
@@ -72,7 +72,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onPlayerAlertNotice() {
-    final notice = widget.playerController.playerAlertNoticeNotifier.value;
+    final notice = widget.playerViewModel.playerAlertNoticeNotifier.value;
     if (!mounted || notice == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -101,7 +101,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     final mediaPadding = MediaQuery.paddingOf(context);
-    final c = widget.playerController;
+    final c = widget.playerViewModel;
 
     final leftContentInset =
         !isDesktop && !_isFullscreen ? mediaPadding.left : 0.0;
@@ -216,8 +216,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
             Positioned.fill(
               child: PlayerControlsOverlay(
-                appController: widget.appController,
-                controller: c,
+                homeViewModel: widget.homeViewModel,
+                viewModel: c,
                 visible: _controlsVisible,
                 isFullscreen: _isFullscreen,
                 leftContentInset: leftContentInset,
@@ -244,7 +244,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       }
                     } catch (_) {}
                   }
-                  await widget.appController.closePlayerSession();
+                  await widget.homeViewModel.closePlayerSession();
                 },
                 onMediaOpened: () {
                   if (mounted) {
