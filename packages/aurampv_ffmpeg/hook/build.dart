@@ -5,23 +5,27 @@ import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
 
+const List<String> _prebuiltLibs = [
+  'avfilter',
+  'avformat',
+  'avcodec',
+  'swscale',
+  'swresample',
+  'SvtAv1Enc',
+  'dav1d',
+  'avutil',
+  'z',
+];
+
 String _resolvePrebuiltSubdir(OS targetOS, Architecture targetArch) {
-  if (targetOS == OS.linux && targetArch == Architecture.x64) {
-    return 'linux-x86_64';
+  if (targetOS == OS.linux) {
+    if (targetArch == Architecture.x64) return 'linux-x86_64';
+  } else if (targetOS == OS.android) {
+    if (targetArch == Architecture.arm64) return 'android-arm64-v8a';
+    if (targetArch == Architecture.x64) return 'android-x86_64';
+    if (targetArch == Architecture.arm) return 'android-armeabi-v7a';
   }
-  if (targetOS == OS.android) {
-    return switch (targetArch) {
-      Architecture.arm64 => 'android-arm64-v8a',
-      Architecture.x64 => 'android-x86_64',
-      Architecture.arm => 'android-armeabi-v7a',
-      _ => throw UnsupportedError(
-        'aurampv_ffmpeg 不支持该 Android 架构: ${targetArch.name}',
-      ),
-    };
-  }
-  throw UnsupportedError(
-    'aurampv_ffmpeg 仅支持 Linux x64 与 Android，当前目标: ${targetOS.name}/${targetArch.name}',
-  );
+  throw BuildError(message: '[aurampv_ffmpeg] 不支持的架构: ${targetOS.name}/${targetArch.name}');
 }
 
 void main(List<String> args) async {
@@ -39,33 +43,22 @@ void main(List<String> args) async {
     final prebuiltDir = input.packageRoot.resolve('prebuilt/$prebuiltSubdir/');
     final libDir = prebuiltDir.resolve('lib/');
     final includeDir = prebuiltDir.resolve('include/');
-    final avcodecArchive = File.fromUri(libDir.resolve('libavcodec.a'));
+    final libFiles = _prebuiltLibs.map((it) => libDir.resolve('lib$it.a')).toList(growable: false);
 
-    if (!avcodecArchive.existsSync()) {
-      final targetArg = targetOS == OS.android ? 'android' : 'linux';
-      throw StateError(
-        'Missing prebuilt static FFmpeg libraries in ${prebuiltDir.toFilePath()}.\n'
-        'Please run "./scripts/build_ffmpeg.sh $targetArg" and copy '
-        'scripts/build/output/$prebuiltSubdir/{include,lib} to '
-        '${prebuiltDir.toFilePath()}.',
+    final missingArchives = libFiles.where((it) => !File.fromUri(it).existsSync()).map((it) => it.pathSegments.last);
+    if (missingArchives.isNotEmpty) {
+      throw BuildError(
+        message:
+            '[aurampv_ffmpeg] 缺少 FFmpeg 预编译静态库: '
+            '$libDir 目录下缺失文件 ${missingArchives.join(',')}\n'
+            '请使用 "./scripts/build_ffmpeg.sh" 编译并放到正确目录下。'
       );
     }
 
     final versionScriptUri = input.packageRoot.resolve('src/aurampv_ffmpeg.ver');
-    final hasSvtAv1 = File.fromUri(libDir.resolve('libSvtAv1Enc.a')).existsSync();
-    final hasDav1d = File.fromUri(libDir.resolve('libdav1d.a')).existsSync();
-    final hasZlib = File.fromUri(libDir.resolve('libz.a')).existsSync();
 
     final libraries = <String>[
-      'avfilter',
-      'avformat',
-      'avcodec',
-      'swscale',
-      'swresample',
-      if (hasSvtAv1) 'SvtAv1Enc',
-      if (hasDav1d) 'dav1d',
-      'avutil',
-      if (hasZlib || targetOS == OS.android) 'z',
+      ..._prebuiltLibs,
       if (targetOS == OS.linux) ...['pthread', 'm', 'dl'],
       if (targetOS == OS.android) ...['log', 'm'],
     ];
@@ -101,15 +94,7 @@ void main(List<String> args) async {
 
     output.dependencies.addAll([
       versionScriptUri,
-      libDir.resolve('libavfilter.a'),
-      libDir.resolve('libavformat.a'),
-      libDir.resolve('libavcodec.a'),
-      libDir.resolve('libswscale.a'),
-      libDir.resolve('libswresample.a'),
-      libDir.resolve('libavutil.a'),
-      if (hasSvtAv1) libDir.resolve('libSvtAv1Enc.a'),
-      if (hasDav1d) libDir.resolve('libdav1d.a'),
-      if (hasZlib) libDir.resolve('libz.a'),
+      ...libFiles,
     ]);
   });
 }
